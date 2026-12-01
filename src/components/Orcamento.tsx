@@ -5,6 +5,7 @@ import { cronogramaFinanceiro, custoPrevisto, executadoItem, valorVenda } from '
 import { diffDias, fmtData, fmtMoeda, fmtNum, fmtPct, rotuloMes, uid } from '../lib/format';
 import { importarOrcamento, paraNumero } from '../lib/importar';
 import Importador from './Importador';
+import SimuladorAditivo from './SimuladorAditivo';
 import { BotaoConfirmar } from './ui';
 
 type Props = { obra: Obra; atualizar: (fn: (o: Obra) => Obra) => void; dataRef: string };
@@ -199,6 +200,7 @@ export default function Orcamento({ obra, atualizar, dataRef }: Props) {
         {visao === 'gantt' && <Gantt obra={obra} dataRef={dataRef} />}
         {visao === 'fisfin' && <FisicoFinanceiro obra={obra} />}
       </div>
+      <SimuladorAditivo obra={obra} />
     </>
   );
 }

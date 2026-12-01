@@ -62,6 +62,10 @@ Fachadas com balancins de larguras diferentes: cada local pode guardar a **largu
 
 Contratos com **sinal + parcelas mensais fixas** (ex.: sinal de R$ 70.000 + 20 × R$ 23.150 no dia 15) e multa por atraso **fixa + mensal** (ex.: 2% + 1% ao mês, limitada a 10%) são reconhecidos na importação do contrato e geram o cronograma de recebimentos.
 
+### Simulador de aditivo
+
+Na aba **Orçamento e cronograma**, o **Simulador de aditivo** recalcula o valor e o prazo com novas quantidades (digitadas ou por um fator aplicado aos itens marcados), mantendo os preços unitários. Em "manter o ritmo", a duração de cada item cresce na proporção da quantidade; itens marcados como **por mês** (administração, locação) acompanham o novo prazo. O resultado pode ser salvo como **obra-cenário**, que fica fora dos totais da carteira.
+
 ### RDO do Mais Controle
 
 Na aba **Diário de obra**, o botão **Importar RDO do Mais Controle** lê os relatórios salvos pelo navegador (`.mht`/`.html`, vários de uma vez): data, clima e condição de cada período, mão de obra, atividades (pelo código da planilha orçamentária), status e comentários. O **comentário de cada atividade** deve dizer onde e quanto foi feito, por exemplo `Fachada frente, P3, pav 12 ao 8`, `Cobertura 45 m²`, `Vigas pavimento superior 120 kg` ou `Guarita alvenaria 60%`. Antes de gravar, o aplicativo mostra como entendeu cada atividade; as que não dizem onde nem quanto ficam de fora do avanço.

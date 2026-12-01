@@ -75,6 +75,8 @@ export interface Obra {
   criadoEm: string;
   /** Data em que a obra atingiu 100% (opcional). */
   ultimaConclusao?: string;
+  /** Preenchido quando a obra é um cenário (simulação) de outra obra; fica fora dos totais da carteira. */
+  cenarioDe?: string;
   /** Dados e condições do contrato com o cliente. */
   contrato?: DadosContrato;
   /** Fachadas e áreas da obra, divididas em panos (prumada × pavimento). */

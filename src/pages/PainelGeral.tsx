@@ -324,6 +324,7 @@ export default function PainelGeral() {
                     <b>{nomeCurto(l.obra)}</b>
                     <div className="peq muted">
                       {l.obra.cliente || 'Sem cliente'} · {ROTULO_STATUS[l.obra.status]}
+                      {l.obra.cenarioDe && <Tag tom="info"> Cenário (fora dos totais)</Tag>}
                     </div>
                   </td>
                   <td>

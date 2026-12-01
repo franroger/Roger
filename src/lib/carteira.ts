@@ -35,7 +35,8 @@ export function analisarCarteira(obras: Obra[], data: string): Carteira {
     const ac = analisarContrato(obra, data, a.diasAtrasoProjetado, a.medidoVenda);
     return { obra, a, ac, saude: saudeObra(a), recs: gerarRecomendacoes(obra, a) };
   });
-  const ativas = linhas.filter((l) => l.obra.status !== 'concluida');
+  // cenários (simulações) ficam fora dos totais
+  const ativas = linhas.filter((l) => l.obra.status !== 'concluida' && !l.obra.cenarioDe);
   const soma = (f: (l: LinhaCarteira) => number) => ativas.reduce((s, l) => s + f(l), 0);
   const contratos = soma((l) => l.a.valorContrato);
   const porSaude = { ok: 0, atencao: 0, critico: 0 };
