@@ -1369,7 +1369,9 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
       return nV;
     }),
   );
-  const [temPlat, setTemPlat] = useState<boolean[]>(() => Array.from({ length: nP }, (_, k) => !((local.platibanda ?? 0) > 0 && inex0.has(chavePano(k + 1, nV + 1)))));
+  const [temPlat, setTemPlat] = useState<boolean[]>(() =>
+    Array.from({ length: nP }, (_, k) => (local.platibanda ?? 0) > 0 && !inex0.has(chavePano(k + 1, nV + 1))),
+  );
   const [todasAnd, setTodasAnd] = useState('');
   const nums = (l: string[]) => l.map((x) => paraNumero(x));
   const L = nums(larg);
@@ -1380,7 +1382,10 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
   const parcialA = A.some((x) => x > 0) && !completoA;
   const somaL = L.reduce((s, x) => s + x, 0);
   const platN = paraNumero(plat);
-  const somaA = A.reduce((s, x) => s + x, 0) + (platN > 0 ? platN : 0);
+  const algumaPlat = temPlat.some(Boolean);
+  /** Há platibanda de fato: alguma coluna marcada e altura informada. */
+  const comPlat = algumaPlat && platN > 0;
+  const somaA = A.reduce((s, x) => s + x, 0) + (comPlat ? platN : 0);
   /** Panos inexistentes pelo formato das colunas (mantém vãos marcados no mapa abaixo do topo de cada coluna). */
   const novosInexistentes = () => {
     const out: string[] = [];
@@ -1389,7 +1394,7 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
         const k = chavePano(p, v);
         if (v > andares[p - 1] || inex0.has(k)) out.push(k);
       }
-      if (platN > 0 && !temPlat[p - 1]) out.push(chavePano(p, nV + 1));
+      if (comPlat && !temPlat[p - 1]) out.push(chavePano(p, nV + 1));
     }
     return out;
   };
@@ -1399,18 +1404,18 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
       ? L.reduce((s, l, k) => {
           let h = 0;
           for (let v = 1; v <= andares[k]; v++) if (!inex0.has(chavePano(k + 1, v))) h += A[v - 1];
-          if (platN > 0 && temPlat[k]) h += platN;
+          if (comPlat && temPlat[k]) h += platN;
           return s + l * h;
         }, 0)
       : null;
   const colunasBaixas = andares.filter((a) => a < nV).length;
-  const semPlat = platN > 0 ? temPlat.filter((t) => !t).length : 0;
+  const semPlat = comPlat ? temPlat.filter((t) => !t).length : 0;
 
   const salvar = (usarArea: boolean) =>
     aoSalvar({
       larguras: completoL ? L : undefined,
       alturas: completoA ? A : undefined,
-      platibanda: platN > 0 ? platN : undefined,
+      platibanda: comPlat ? platN : undefined,
       inexistentes: novosInexistentes(),
       ...(usarArea && area ? { area: Math.round(area * 100) / 100 } : {}),
     });
@@ -1420,7 +1425,7 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
       <div className="linha entre">
         <h3 style={{ margin: 0 }}>Tamanhos dos panos — {local.nome}</h3>
         <span className="muted peq">
-          {nP} colunas × {nV + (platN > 0 ? 1 : 0)} níveis · <b>{nP * (nV + (platN > 0 ? 1 : 0)) - novosInexistentes().length}</b> panos existem
+          {nP} colunas × {nV + (comPlat ? 1 : 0)} níveis · <b>{nP * (nV + (comPlat ? 1 : 0)) - novosInexistentes().length}</b> panos existem
         </span>
       </div>
       <p className="muted peq">
@@ -1454,7 +1459,7 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
       <h4>Platibanda</h4>
       <div className="linha" style={{ alignItems: 'flex-end' }}>
         <label className="campo" style={{ maxWidth: 160 }}>
-          Altura da platibanda (m)
+          Altura da platibanda (m) — vale para as colunas “com platib.”
           <input id="pan-plat" inputMode="decimal" value={plat} onChange={(e) => setPlat(e.target.value)} placeholder="0 = sem platibanda" />
         </label>
         <span className="muted peq" style={{ maxWidth: 520 }}>
@@ -1511,20 +1516,16 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
         <button className="btn sec mini" onClick={() => todasAnd && setAndares(andares.map(() => Number(todasAnd)))}>
           Aplicar
         </button>
-        {platN > 0 && (
-          <>
-            <button className="btn sec mini" onClick={() => setTemPlat(temPlat.map(() => true))}>
-              Todas com platibanda
-            </button>
-            <button className="btn sec mini" onClick={() => setTemPlat(temPlat.map(() => false))}>
-              Todas sem platibanda
-            </button>
-          </>
-        )}
+        <button className="btn sec mini" onClick={() => (setTemPlat(temPlat.map(() => true)), !plat && setPlat('2'))}>
+          Todas com platibanda
+        </button>
+        <button className="btn sec mini" onClick={() => setTemPlat(temPlat.map(() => false))}>
+          Todas sem platibanda
+        </button>
       </div>
       <div className="grade-medidas grade-colunas">
         {larg.map((v, k) => (
-          <div key={k} className={`coluna-panos ${andares[k] < nV || (platN > 0 && !temPlat[k]) ? 'diferente' : ''}`}>
+          <div key={k} className={`coluna-panos ${andares[k] < nV || (algumaPlat && !temPlat[k]) ? 'diferente' : ''}`}>
             <label className="campo">
               P{k + 1} (m)
               <input
@@ -1547,20 +1548,22 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
                 </option>
               ))}
             </select>
-            {platN > 0 && (
-              <label className="peq" title="Esta coluna tem platibanda?">
-                <input
-                  type="checkbox"
-                  style={{ width: 'auto' }}
-                  checked={temPlat[k]}
-                  onChange={(e) => setTemPlat(temPlat.map((x, j) => (j === k ? e.target.checked : x)))}
-                />{' '}
-                platib.
-              </label>
-            )}
+            <select
+              value={temPlat[k] ? 'com' : 'sem'}
+              onChange={(e) => {
+                setTemPlat(temPlat.map((x, j) => (j === k ? e.target.value === 'com' : x)));
+                if (e.target.value === 'com' && !plat) setPlat('2');
+              }}
+              aria-label={`Platibanda da coluna ${k + 1}`}
+              title="Esta coluna tem platibanda?"
+            >
+              <option value="sem">sem platib.</option>
+              <option value="com">com platib.</option>
+            </select>
           </div>
         ))}
       </div>
+      {algumaPlat && !(platN > 0) && <div className="aviso">Informe a altura da platibanda (m) logo acima.</div>}
       {(colunasBaixas > 0 || semPlat > 0) && (
         <div className="muted peq" style={{ marginTop: '.3rem' }}>
           {colunasBaixas > 0 && `${colunasBaixas} coluna(s) com menos de ${nV} pavimentos. `}
