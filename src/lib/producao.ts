@@ -39,20 +39,62 @@ export function quantidadePorLocal(obra: Obra, item: ItemOrcamento): Map<string,
  * vale proporcionalmente mais que o de um de 2,20 m; sem larguras, todos são iguais.
  * Sem `prumada`, devolve o valor médio.
  */
-export function qtdPorPano(obra: Obra, item: ItemOrcamento, local: Local, prumada?: number): number {
+export function qtdPorPano(obra: Obra, item: ItemOrcamento, local: Local, prumada?: number, pavimento?: number): number {
   const q = quantidadePorLocal(obra, item).get(local.id) ?? 0;
-  const pav = Math.max(1, local.pavimentos);
+  return q * fracaoPrumada(local, prumada) * fracaoPavimento(local, pavimento);
+}
+
+/** Parte da largura do local que cabe a uma prumada (larguras informadas ou todas iguais). */
+export function fracaoPrumada(local: Local, prumada?: number): number {
+  const n = Math.max(1, local.prumadas);
   const L = local.larguras;
-  if (prumada && L && L.length >= local.prumadas) {
-    const soma = L.slice(0, local.prumadas).reduce((s, x) => s + (x || 0), 0);
-    if (soma > 0) return (q * (L[prumada - 1] || 0)) / soma / pav;
+  if (prumada && L && L.length >= n) {
+    const soma = L.slice(0, n).reduce((s, x) => s + (x || 0), 0);
+    if (soma > 0) return (L[prumada - 1] || 0) / soma;
   }
-  return q / (pav * Math.max(1, local.prumadas));
+  return 1 / n;
+}
+
+/** Parte da altura do local que cabe a um pavimento (alturas informadas ou todas iguais). */
+export function fracaoPavimento(local: Local, pavimento?: number): number {
+  const n = Math.max(1, local.pavimentos);
+  const A = local.alturas;
+  if (pavimento && A && A.length >= n) {
+    const soma = A.slice(0, n).reduce((s, x) => s + (x || 0), 0);
+    if (soma > 0) return (A[pavimento - 1] || 0) / soma;
+  }
+  return 1 / n;
 }
 
 /** Quantidade de um conjunto de panos ("prumada-pavimento"). */
 export function qtdDosPanos(obra: Obra, item: ItemOrcamento, local: Local, panos: string[]): number {
-  return panos.reduce((s, k) => s + qtdPorPano(obra, item, local, Number(k.split('-')[0])), 0);
+  return panos.reduce((s, k) => {
+    const [p, v] = k.split('-').map(Number);
+    return s + qtdPorPano(obra, item, local, p, v);
+  }, 0);
+}
+
+/**
+ * Quantidade de um registro do diário. Registros por panos são recalculados pelo
+ * tamanho atual dos panos (assim, corrigir uma largura ou altura atualiza o avanço).
+ */
+export function quantidadeDoApontamento(obra: Obra, a: Apontamento): number {
+  if (a.panos?.length && a.localId) {
+    const local = (obra.locais ?? []).find((l) => l.id === a.localId);
+    const item = obra.itens.find((i) => i.id === a.itemId);
+    if (local && item) return qtdDosPanos(obra, item, local, a.panos);
+  }
+  return a.quantidade;
+}
+
+/** Medidas do local pelos panos: largura total × altura total (m²), quando informadas. */
+export function areaPelosPanos(local: Local): number | null {
+  const L = local.larguras?.slice(0, local.prumadas) ?? [];
+  const A = local.alturas?.slice(0, local.pavimentos) ?? [];
+  if (L.length < local.prumadas || A.length < local.pavimentos) return null;
+  const l = L.reduce((s, x) => s + (x || 0), 0);
+  const h = A.reduce((s, x) => s + (x || 0), 0);
+  return l > 0 && h > 0 ? l * h : null;
 }
 
 export const chavePano = (prumada: number, pavimento: number) => `${prumada}-${pavimento}`;
@@ -82,7 +124,7 @@ function executadoFaseLocal(obra: Obra, item: ItemOrcamento, fase: string, local
     if (a.fase && !mesmaFase(a.fase, fase)) continue;
     if (a.percentual != null) {
       if (!ultimo || a.data >= ultimo.data) ultimo = a;
-    } else soma += a.quantidade;
+    } else soma += quantidadeDoApontamento(obra, a);
   }
   const porPct = ultimo ? (qtdRef * Math.min(100, Math.max(0, ultimo.percentual!))) / 100 : 0;
   return Math.min(qtdRef, Math.max(soma, porPct));

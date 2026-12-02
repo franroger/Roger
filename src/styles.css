@@ -215,3 +215,11 @@ th.ordenavel:hover { color: var(--brand); }
 ol.passos { margin: .4rem 0 .8rem; padding-left: 1.3rem; display: grid; gap: .45rem; }
 
 .linha-receber td { background: var(--brand-soft); }
+
+/* Editor de tamanhos dos panos */
+.editor-panos { background: var(--brand-soft); margin-top: .75rem; }
+.editor-panos h4 { margin: .8rem 0 .3rem; font-size: .9rem; }
+.grade-medidas { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: .4rem; margin-top: .4rem; }
+.grade-medidas input { text-align: right; }
+.resumo-panos { margin-top: .8rem; padding: .5rem .7rem; background: var(--card); border-radius: 6px; }
+.ajuda-colunas { display: grid; gap: .45rem; font-size: .88rem; background: var(--info-soft); border-radius: 8px; padding: .7rem .9rem; margin: .5rem 0 .75rem; }

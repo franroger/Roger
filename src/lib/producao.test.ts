@@ -54,3 +54,22 @@ describe('produção pelo diário', () => {
     expect(lerPrumadas('P4')).toEqual([4]);
   });
 });
+
+describe('tamanho dos panos', () => {
+  it('pano vale pela largura do balancim e altura do pavimento; registro antigo é recalculado', async () => {
+    const { qtdPorPano, quantidadeDoApontamento, percentualPorDiario } = await import('./producao');
+    const o = obra();
+    // fachada frente: 2 prumadas (6 m e 2 m) x 2 pavimentos (térreo 4 m, 1º 2 m)
+    o.locais![0] = { ...o.locais![0], prumadas: 2, pavimentos: 2, larguras: [6, 2], alturas: [4, 2] };
+    const item = o.itens[0]; // 600 m² na frente
+    expect(qtdPorPano(o, item, o.locais![0], 1, 1)).toBeCloseTo(600 * (6 / 8) * (4 / 6)); // 300
+    expect(qtdPorPano(o, item, o.locais![0], 2, 2)).toBeCloseTo(600 * (2 / 8) * (2 / 6)); // 50
+    const ap = { id: 'x', data: '2026-01-05', itemId: 'p', localId: 'f', quantidade: 999, panos: ['1-1'] };
+    o.apontamentos = [ap];
+    expect(quantidadeDoApontamento(o, ap)).toBeCloseTo(300);
+    expect(percentualPorDiario(o, item, '2026-01-31')).toBeCloseTo(30); // 300 de 1000
+    // corrigiu o balancim P1 para 4 m → o mesmo registro passa a valer menos
+    o.locais![0] = { ...o.locais![0], larguras: [4, 2] };
+    expect(quantidadeDoApontamento(o, ap)).toBeCloseTo(600 * (4 / 6) * (4 / 6));
+  });
+});

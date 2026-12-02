@@ -127,6 +127,8 @@ export interface Local {
   prumadas: number;
   /** Largura de cada prumada/balancim (m), na ordem da numeração. Sem isso, todas iguais. */
   larguras?: number[];
+  /** Altura de cada pavimento (m), do 1º ao último. Sem isso, todos iguais. */
+  alturas?: number[];
 }
 
 /** Registro de produção do diário de obra. */

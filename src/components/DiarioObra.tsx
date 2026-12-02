@@ -16,6 +16,9 @@ import {
   pavimentosDeCima,
   qtdDosPanos,
   qtdPorPano,
+  quantidadeDoApontamento,
+  fracaoPrumada,
+  fracaoPavimento,
   quantidadeExecutada,
   quantidadePorLocal,
 } from '../lib/producao';
@@ -57,6 +60,8 @@ export default function DiarioObra({ obra, atualizar }: Props) {
   const addApontamentos = (novos: Apontamento[]) => atualizar((o) => ({ ...o, apontamentos: [...(o.apontamentos ?? []), ...novos] }));
 
   const [editandoFases, setEditandoFases] = useState<string | null>(null);
+  const [editandoPanos, setEditandoPanos] = useState<string | null>(null);
+  const [ajudaLocais, setAjudaLocais] = useState(false);
 
   // ---------- Quadro por local e fase ----------
   const [itemQuadro, setItemQuadro] = useState('');
@@ -133,6 +138,9 @@ export default function DiarioObra({ obra, atualizar }: Props) {
         <div className="linha entre">
           <h2>Locais da obra</h2>
           <div className="linha">
+            <button className="btn sec mini" onClick={() => setAjudaLocais((x) => !x)}>
+              {ajudaLocais ? 'Fechar ajuda' : 'Como preencher'}
+            </button>
             {!locais.some(ehFachada) && (
               <button className="btn sec" onClick={() => setLocais((l) => [...l, ...locaisPadrao(10, 1000)])}>
                 + 4 fachadas padrão
@@ -146,6 +154,31 @@ export default function DiarioObra({ obra, atualizar }: Props) {
             </button>
           </div>
         </div>
+        {ajudaLocais && (
+          <div className="ajuda-colunas">
+            <div>
+              <b>Nome</b> — como a equipe chama o local no RDO: “Bloco A”, “Fachada frente”, “Laje G1”, “Guarita”. O comentário do RDO precisa usar esse nome.
+            </div>
+            <div>
+              <b>Tipo</b> — <b>Fachada</b> quando o serviço é feito por balancim/andaime, prumada por prumada (tem mapa de panos). <b>Área / ambiente</b> para
+              laje, cobertura, reservatório, guarita, banheiro (sem mapa; lança-se quantidade ou %).
+            </div>
+            <div>
+              <b>Área / extensão</b> — o tamanho do local na unidade das etapas (m² de fachada, m² de laje). Serve para dividir a quantidade de cada etapa entre os
+              locais: uma fachada com o dobro da área recebe o dobro da quantidade. Para um ambiente cobrado por verba, pode ficar 1.
+            </div>
+            <div>
+              <b>Pavimentos</b> — quantos andares o balancim desce nessa fachada (as linhas do mapa).
+            </div>
+            <div>
+              <b>Prumadas</b> — quantas posições de balancim existem nessa fachada (as colunas do mapa), na numeração combinada com a equipe (P1, P2…).
+            </div>
+            <div>
+              <b>Panos</b> — cada prumada × pavimento é um pano. Por padrão todos têm o mesmo tamanho. Em <b>Tamanhos dos panos</b> você informa a largura de cada
+              prumada (ex.: balancim de 6,20 m) e a altura de cada pavimento (ex.: térreo de 4,0 m); o aplicativo pode calcular a área da fachada por essas medidas.
+            </div>
+          </div>
+        )}
         {locais.length === 0 ? (
           <div className="muted">Nenhum local cadastrado. Sem locais, a produção é lançada sobre a etapa inteira.</div>
         ) : (
@@ -155,10 +188,10 @@ export default function DiarioObra({ obra, atualizar }: Props) {
                 <tr>
                   <th>Nome</th>
                   <th>Tipo</th>
-                  <th className="num">Área / extensão</th>
-                  <th className="num">Pavimentos</th>
-                  <th className="num">Prumadas</th>
-                  <th className="num">Área por pano</th>
+                  <th className="num" title="Tamanho do local na unidade das etapas (m²)">Área / extensão</th>
+                  <th className="num" title="Andares que o balancim desce (linhas do mapa)">Pavimentos</th>
+                  <th className="num" title="Posições de balancim (colunas do mapa)">Prumadas</th>
+                  <th>Panos</th>
                   <th></th>
                 </tr>
               </thead>
@@ -187,7 +220,20 @@ export default function DiarioObra({ obra, atualizar }: Props) {
                       <td className="num">
                         {fach ? <Num id={`loc-pru-${l.id}`} largura={60} valor={l.prumadas} aoMudar={(n) => mudar({ prumadas: Math.max(1, Math.round(n)) })} /> : <span className="muted">—</span>}
                       </td>
-                      <td className="num">{fach ? (l.larguras?.length ? <span title="Balancins de larguras diferentes">varia</span> : fmtNum(l.area / panos)) : <span className="muted">—</span>}</td>
+                      <td>
+                        {fach ? (
+                          <>
+                            <div className="peq">
+                              {panos} panos · {l.larguras?.length || l.alturas?.length ? 'tamanhos próprios' : `iguais (${fmtNum(l.area / panos)} cada)`}
+                            </div>
+                            <button className="btn sec mini" onClick={() => setEditandoPanos(editandoPanos === l.id ? null : l.id)}>
+                              {editandoPanos === l.id ? 'Fechar' : 'Tamanhos dos panos'}
+                            </button>
+                          </>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
                       <td>
                         <BotaoConfirmar className="btn perigo mini" confirmar="Excluir?" aoConfirmar={() => setLocais((ls) => ls.filter((x) => x.id !== l.id))} title="Excluir local">
                           ✕
@@ -199,6 +245,17 @@ export default function DiarioObra({ obra, atualizar }: Props) {
               </tbody>
             </table>
           </div>
+        )}
+        {editandoPanos && locais.some((l) => l.id === editandoPanos) && (
+          <EditorPanos
+            key={editandoPanos}
+            local={locais.find((l) => l.id === editandoPanos)!}
+            aoSalvar={(patch) => {
+              setLocais((ls) => ls.map((x) => (x.id === editandoPanos ? { ...x, ...patch } : x)));
+              setEditandoPanos(null);
+            }}
+            aoCancelar={() => setEditandoPanos(null)}
+          />
         )}
         <div className="muted peq" style={{ marginTop: '.4rem' }}>
           A área serve para dividir a quantidade de cada etapa entre os locais (ex.: laje G1 com 1.200 m² e G2 com 900 m²). Para um ambiente medido por verba (ex.:
@@ -477,7 +534,7 @@ export default function DiarioObra({ obra, atualizar }: Props) {
                           <>{fmtPct(a.percentual, 0)} concluído</>
                         ) : (
                           <>
-                            {fmtNum(a.quantidade)} {i?.unidade}
+                            {fmtNum(quantidadeDoApontamento(obra, a))} {i?.unidade}
                           </>
                         )}
                       </td>
@@ -658,6 +715,8 @@ function MapaFachada({ obra, hoje, addApontamentos }: { obra: Obra; hoje: string
   const feitos = useMemo(() => (item && local ? panosExecutados(obra, item.id, local.id, undefined, fase) : new Map<string, string>()), [obra, item, local, fase]);
   if (!item || !local) return null;
   const porPano = qtdPorPano(obra, item, local);
+  /** Altura da linha no desenho, na proporção da altura do pavimento (24 px = pavimento médio). */
+  const alturaLinha = (pv: number) => Math.round(Math.min(48, Math.max(16, 24 * fracaoPavimento(local, pv) * Math.max(1, local.pavimentos))));
   const total = Math.max(1, local.pavimentos) * Math.max(1, local.prumadas);
   const limpar = () => setSelecao(new Set());
 
@@ -736,7 +795,15 @@ function MapaFachada({ obra, hoje, addApontamentos }: { obra: Obra; hoje: string
         <span><i style={{ background: '#e8ecf0' }} />A executar</span>
       </div>
       <div className="tabela-wrap">
-        <div className="mapa" style={{ gridTemplateColumns: `44px repeat(${local.prumadas}, minmax(30px, 1fr))` }} role="grid" aria-label={`Mapa de ${local.nome}`}>
+        <div
+          className="mapa"
+          style={{
+            // colunas na proporção da largura de cada prumada
+            gridTemplateColumns: `44px ${Array.from({ length: local.prumadas }, (_, k) => `minmax(30px, ${(fracaoPrumada(local, k + 1) * local.prumadas).toFixed(3)}fr)`).join(' ')}`,
+          }}
+          role="grid"
+          aria-label={`Mapa de ${local.nome}`}
+        >
           <div className="mapa-canto peq muted">Pav.</div>
           {Array.from({ length: local.prumadas }, (_, k) => (
             <button
@@ -752,7 +819,9 @@ function MapaFachada({ obra, hoje, addApontamentos }: { obra: Obra; hoje: string
           ))}
           {pavimentosDeCima(local).map((pv) => (
             <div key={pv} style={{ display: 'contents' }}>
-              <div className="mapa-pav peq muted">{pv}º</div>
+              <div className="mapa-pav peq muted" style={{ height: alturaLinha(pv) }} title={local.alturas?.[pv - 1] ? `${fmtNum(local.alturas[pv - 1])} m` : undefined}>
+                {pv}º
+              </div>
               {Array.from({ length: local.prumadas }, (_, k) => {
                 const ch = chavePano(k + 1, pv);
                 const dataFeito = feitos.get(ch);
@@ -762,6 +831,7 @@ function MapaFachada({ obra, hoje, addApontamentos }: { obra: Obra; hoje: string
                     key={ch}
                     type="button"
                     className={`pano ${dataFeito ? 'feito' : sel ? 'sel' : ''}`}
+                    style={{ height: alturaLinha(pv) }}
                     title={dataFeito ? `Prumada ${k + 1}, ${pv}º pav. — executado em ${fmtData(dataFeito)}` : `Prumada ${k + 1}, ${pv}º pav.`}
                     aria-pressed={sel}
                     onClick={() => alternar(ch)}
@@ -883,6 +953,148 @@ function DiasRdo({ obra, atualizar }: Props) {
             ))}
           </tbody>
         </table>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+/** Tamanhos de balancim usados pela empresa (m). */
+const BALANCINS = [2, 3, 4, 5, 6];
+/** Medida nominal do balancim mais próxima, sem passar dela (6,20 → 6; 3,20 → 3). */
+const nominal = (m: number) => BALANCINS.reduce((melhor, b) => (Math.abs(b - m) < Math.abs(melhor - m) ? b : melhor), BALANCINS[0]);
+
+/** Editor do tamanho dos panos de uma fachada: largura de cada prumada e altura de cada pavimento. */
+function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: (p: Partial<Local>) => void; aoCancelar: () => void }) {
+  const nP = Math.max(1, local.prumadas);
+  const nV = Math.max(1, local.pavimentos);
+  const txt = (v?: number) => (v ? String(v).replace('.', ',') : '');
+  const [larg, setLarg] = useState<string[]>(() => Array.from({ length: nP }, (_, k) => txt(local.larguras?.[k])));
+  const [alt, setAlt] = useState<string[]>(() => Array.from({ length: nV }, (_, k) => txt(local.alturas?.[k])));
+  const [todasL, setTodasL] = useState('');
+  const [todasA, setTodasA] = useState('');
+  const nums = (l: string[]) => l.map((x) => paraNumero(x));
+  const L = nums(larg);
+  const A = nums(alt);
+  const completoL = L.every((x) => x > 0);
+  const completoA = A.every((x) => x > 0);
+  const parcialL = L.some((x) => x > 0) && !completoL;
+  const parcialA = A.some((x) => x > 0) && !completoA;
+  const somaL = L.reduce((s, x) => s + x, 0);
+  const somaA = A.reduce((s, x) => s + x, 0);
+  const area = completoL && completoA ? somaL * somaA : null;
+
+  const salvar = (usarArea: boolean) =>
+    aoSalvar({
+      larguras: completoL ? L : undefined,
+      alturas: completoA ? A : undefined,
+      ...(usarArea && area ? { area: Math.round(area * 100) / 100 } : {}),
+    });
+
+  return (
+    <div className="card editor-panos">
+      <div className="linha entre">
+        <h3 style={{ margin: 0 }}>Tamanhos dos panos — {local.nome}</h3>
+        <span className="muted peq">
+          {nP} prumadas × {nV} pavimentos = {nP * nV} panos
+        </span>
+      </div>
+      <p className="muted peq">
+        Informe as medidas em metros. Deixe uma lista toda em branco para os panos ficarem iguais naquela direção. Os panos já registrados no diário passam a
+        valer o tamanho novo.
+      </p>
+
+      <h4>Largura de cada prumada — tamanho do balancim (m)</h4>
+      <div className="linha" style={{ alignItems: 'flex-end' }}>
+        <span className="peq muted">Todas com:</span>
+        {BALANCINS.map((m) => (
+          <button key={m} className="btn sec mini" onClick={() => setLarg(larg.map(() => String(m)))}>
+            {m} m
+          </button>
+        ))}
+        <label className="campo" style={{ maxWidth: 120 }}>
+          Outra medida
+          <input id="pan-todasL" inputMode="decimal" value={todasL} onChange={(e) => setTodasL(e.target.value)} placeholder="Ex.: 3,5" />
+        </label>
+        <button className="btn sec mini" onClick={() => todasL && setLarg(larg.map(() => todasL))}>
+          Aplicar
+        </button>
+        <button
+          className="btn sec mini"
+          title="Troca medidas como 6,20 ou 3,20 pela medida do balancim (6 ou 3 m)"
+          onClick={() => setLarg(larg.map((x) => (paraNumero(x) > 0 ? String(nominal(paraNumero(x))) : x)))}
+        >
+          Arredondar para 2, 3, 4, 5 ou 6 m
+        </button>
+        <button className="btn sec mini" onClick={() => setLarg(larg.map(() => ''))}>
+          Limpar
+        </button>
+      </div>
+      <datalist id="medidas-balancim">
+        {BALANCINS.map((m) => (
+          <option key={m} value={m} />
+        ))}
+      </datalist>
+      <div className="grade-medidas">
+        {larg.map((v, k) => (
+          <label key={k} className="campo">
+            P{k + 1}
+            <input
+              id={`pan-l-${k}`}
+              list="medidas-balancim"
+              inputMode="decimal"
+              value={v}
+              onChange={(e) => setLarg(larg.map((x, j) => (j === k ? e.target.value : x)))}
+            />
+          </label>
+        ))}
+      </div>
+      {parcialL && <div className="aviso">Faltam larguras: preencha todas as prumadas (ou limpe todas) para valerem.</div>}
+
+      <h4>Altura de cada pavimento (m)</h4>
+      <div className="linha" style={{ alignItems: 'flex-end' }}>
+        <label className="campo" style={{ maxWidth: 160 }}>
+          Mesma altura para todos
+          <input id="pan-todasA" inputMode="decimal" value={todasA} onChange={(e) => setTodasA(e.target.value)} placeholder="Ex.: 2,90" />
+        </label>
+        <button className="btn sec mini" onClick={() => todasA && setAlt(alt.map(() => todasA))}>
+          Aplicar
+        </button>
+        <button className="btn sec mini" onClick={() => setAlt(alt.map(() => ''))}>
+          Limpar
+        </button>
+      </div>
+      <div className="grade-medidas">
+        {alt.map((v, k) => (
+          <label key={k} className="campo">
+            {k + 1}º pav.
+            <input id={`pan-a-${k}`} inputMode="decimal" value={v} onChange={(e) => setAlt(alt.map((x, j) => (j === k ? e.target.value : x)))} />
+          </label>
+        ))}
+      </div>
+      {parcialA && <div className="aviso">Faltam alturas: preencha todos os pavimentos (ou limpe todos) para valerem.</div>}
+
+      <div className="resumo-panos peq">
+        Largura total: <b>{completoL ? `${fmtNum(somaL)} m` : '—'}</b> · Altura total: <b>{completoA ? `${fmtNum(somaA)} m` : '—'}</b> · Área pelas medidas:{' '}
+        <b>{area ? `${fmtNum(area)} m²` : '— (preencha larguras e alturas)'}</b> · Área cadastrada: <b>{fmtNum(local.area)}</b>
+      </div>
+
+      <div className="linha" style={{ marginTop: '.6rem' }}>
+        <button className="btn" disabled={parcialL || parcialA} onClick={() => salvar(false)}>
+          Salvar tamanhos
+        </button>
+        {area && (
+          <button className="btn sec" disabled={parcialL || parcialA} onClick={() => salvar(true)} title="Salva os tamanhos e troca a área do local pela área calculada">
+            Salvar e usar {fmtNum(area)} m² como área
+          </button>
+        )}
+        <button className="btn sec" onClick={() => aoSalvar({ larguras: undefined, alturas: undefined })}>
+          Voltar a panos iguais
+        </button>
+        <button className="btn sec" onClick={aoCancelar}>
+          Cancelar
+        </button>
       </div>
     </div>
   );
