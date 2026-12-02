@@ -132,3 +132,19 @@ it('comentário "em execução" marca o trecho como em execução', async () => 
   expect(interpretarComentario('Bloco A, P12, pav 6 ao 3, em execução', o)).toMatchObject({ prumadas: [12], pavDe: 6, pavAte: 3, situacao: 'execucao' });
   expect(interpretarComentario('Bloco A, P12, pav 6 ao 3', o).situacao).toBeUndefined();
 });
+
+it('separa administração de execução e avanço automático segue o cronograma', async () => {
+  const { ehAdministracao, vaiNoMapa } = await import('./producao');
+  const { executadoItem } = await import('./calc');
+  const o = obra();
+  const base = { ...o.itens[0], locais: undefined, fases: undefined };
+  const adm = { ...base, id: 'a1', codigo: '1.4', descricao: 'Taxa de administração local', unidade: 'vb', quantidade: 1, inicioPrevisto: '2026-01-01', fimPrevisto: '2026-01-31', avancoAutomatico: true };
+  const outro = { ...base, id: 'e1', codigo: '3.1', descricao: 'Impermeabilização da cobertura' };
+  o.itens.push(adm, outro);
+  expect(ehAdministracao(adm)).toBe(true);
+  expect(ehAdministracao(outro)).toBe(false);
+  expect(ehAdministracao({ ...outro, grupo: 'administracao' })).toBe(true);
+  expect(vaiNoMapa(o, o.itens[0])).toBe(true); // pintura ligada às fachadas
+  expect(vaiNoMapa(o, adm)).toBe(false);
+  expect(executadoItem(o, 'a1', '2026-01-16')).toBeCloseTo((16 / 31) * 100);
+});

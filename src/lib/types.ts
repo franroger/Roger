@@ -31,6 +31,10 @@ export interface ItemOrcamento {
   locais?: string[];
   /** Fases da etapa com o peso de cada uma no avanço (os pesos somam 100). */
   fases?: Fase[];
+  /** Grupo do serviço: administração/preliminares ou execução. Sem valor, o aplicativo deduz pelo código e pelo nome. */
+  grupo?: 'administracao' | 'execucao';
+  /** Avanço acompanha o cronograma sozinho (ex.: taxa de administração e aluguel mensais). */
+  avancoAutomatico?: boolean;
 }
 
 export interface Fase {

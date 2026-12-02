@@ -20,6 +20,7 @@ import {
   fracaoPavimento,
   niveis,
   ehPlatibanda,
+  vaiNoMapa,
   estadoPanos,
   panoExiste,
   panosExistentes,
@@ -30,6 +31,7 @@ import {
 } from '../lib/producao';
 import { ROTULO_CONDICAO, type Apontamento, type Fase, type ItemOrcamento, type Local, type Obra } from '../lib/types';
 import Importador from './Importador';
+import ServicosPorPercentual from './ServicosPorPercentual';
 import ImportarMaisControle from './ImportarMaisControle';
 import { BotaoConfirmar } from './ui';
 
@@ -381,6 +383,9 @@ export default function DiarioObra({ obra, atualizar }: Props) {
         </div>
       )}
 
+      {/* ---------------- SERVIÇOS POR PERCENTUAL ---------------- */}
+      <ServicosPorPercentual obra={obra} atualizar={atualizar} />
+
       {/* ---------------- MAPA DA FACHADA ---------------- */}
       <MapaFachada obra={obra} hoje={hoje} addApontamentos={addApontamentos} atualizarLocal={(id, patch) => setLocais((ls) => ls.map((x) => (x.id === id ? { ...x, ...patch } : x)))} />
 
@@ -715,8 +720,7 @@ function MapaFachada({
   addApontamentos: (a: Apontamento[]) => void;
   atualizarLocal: (id: string, patch: Partial<Local>) => void;
 }) {
-  const fachadas = (obra.locais ?? []).filter(ehFachada);
-  const itens = obra.itens.filter((i) => (i.locais ?? []).some((id) => fachadas.some((l) => l.id === id)));
+  const itens = obra.itens.filter((i) => vaiNoMapa(obra, i));
   const [itemSel, setItemSel] = useState('');
   const [localSel, setLocalSel] = useState('');
   const [faseSel, setFaseSel] = useState('');

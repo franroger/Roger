@@ -13,6 +13,20 @@ export function fasesDoItem(item: ItemOrcamento): Fase[] {
 const mesmaFase = (a?: string, b?: string) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
 
 
+/** Serviço de administração / preliminares (ART, placa, mobilização, taxa, aluguel, seguro...)? */
+export function ehAdministracao(item: ItemOrcamento): boolean {
+  if (item.grupo) return item.grupo === 'administracao';
+  if (/^1(\.|$)/.test(item.codigo.trim())) return true;
+  return /administra|supervis|mobiliza|canteiro|\bart'?s?\b|placa de obra|seguro|aluguel|loca[çc][ãa]o mensal|tapume|sinaliza|ca[çc]amba|despesas indiretas/i.test(item.descricao);
+}
+
+/** Serviço que aparece no mapa da fachada: execução, ligado a pelo menos uma fachada. */
+export function vaiNoMapa(obra: Obra, item: ItemOrcamento): boolean {
+  if (ehAdministracao(item)) return false;
+  const fachadas = new Set((obra.locais ?? []).filter(ehFachada).map((l) => l.id));
+  return (item.locais ?? []).some((id) => fachadas.has(id));
+}
+
 /** Locais em que a etapa é executada (os que existem na obra). */
 export function locaisDoItem(obra: Obra, item: ItemOrcamento): Local[] {
   const todos = obra.locais ?? [];

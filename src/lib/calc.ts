@@ -17,6 +17,9 @@ export function planejadoItem(i: ItemOrcamento, data: string): number {
 
 /** Percentual executado (0..100) de um item numa data, pela última medição até a data. */
 export function executadoItem(obra: Obra, itemId: string, data: string): number {
+  // serviços com avanço automático acompanham o previsto no cronograma
+  const auto = obra.itens.find((i) => i.id === itemId);
+  if (auto?.avancoAutomatico) return planejadoItem(auto, data);
   let melhor: { data: string; percentual: number } | null = null;
   for (const m of obra.medicoes) {
     if (m.itemId !== itemId || m.data > data) continue;
