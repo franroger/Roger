@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
+import { Fragment, useMemo, useRef, useState } from 'react';
 import type { AnaliseObra } from '../lib/calc';
 import { analisarContrato, extrairTexto, gerarParcelas, identificarDados, trechosPagamento, type Achado, type SituacaoParcela } from '../lib/contrato';
-import { addDias, diffDias, fmtData, fmtMoeda, fmtNum, fmtPct, uid } from '../lib/format';
+import { addDias, diffDias, fmtData, fmtMoeda, fmtNum, fmtPct, hojeISO, uid } from '../lib/format';
 import { paraNumero } from '../lib/importar';
 import { contratoVazio, ROTULO_PERIODICIDADE, type DadosContrato, type Obra, type Periodicidade } from '../lib/types';
 import { BotaoConfirmar, Kpi, Tag } from './ui';
@@ -45,6 +45,7 @@ export default function Contrato({ obra, analise: a, atualizar }: Props) {
   const [textoLido, setTextoLido] = useState<{ nome: string; texto: string } | null>(null);
   const [busca, setBusca] = useState('');
   const [verTexto, setVerTexto] = useState(false);
+  const [recebendo, setRecebendo] = useState<{ id: string; data: string; valor: string } | null>(null);
 
   const setC = (patch: Partial<DadosContrato>) => atualizar((o) => ({ ...o, contrato: { ...(o.contrato ?? contratoVazio()), ...patch } }));
   const setObra = (patch: Partial<Obra>) => atualizar((o) => ({ ...o, ...patch }));
@@ -338,7 +339,8 @@ export default function Contrato({ obra, analise: a, atualizar }: Props) {
           <div>
             <h2>Cronograma de recebimentos</h2>
             <div className="muted peq">
-              As receitas lançadas no Financeiro quitam as parcelas pela ordem de vencimento. Essas datas passam a ser a "receita prevista" do fluxo de caixa.
+              Para lançar um pagamento do cliente, clique em <b>Registrar recebimento</b> na parcela: ele entra como receita no Financeiro, ligado a ela.
+              Receitas lançadas direto no Financeiro, sem parcela, quitam as parcelas pela ordem de vencimento.
             </div>
           </div>
           <div className="linha">
@@ -377,8 +379,11 @@ export default function Contrato({ obra, analise: a, atualizar }: Props) {
                 {ac.parcelas.map(({ parcela: p, recebido, situacao, diasAtraso }) => {
                   const mudar = (patch: Partial<typeof p>) => setC({ parcelas: c.parcelas.map((x) => (x.id === p.id ? { ...x, ...patch } : x)) });
                   const [rot, tom] = SIT[situacao];
+                  const aberto = Math.max(0, p.valor - recebido);
+                  const ligados = obra.lancamentos.filter((l) => l.tipo === 'receita' && l.parcelaId === p.id);
                   return (
-                    <tr key={p.id}>
+                    <Fragment key={p.id}>
+                    <tr>
                       <td>
                         <input value={p.descricao} onChange={(e) => mudar({ descricao: e.target.value })} />
                       </td>
@@ -388,17 +393,88 @@ export default function Contrato({ obra, analise: a, atualizar }: Props) {
                       <td className="num">
                         <CampoNumero id={`parc-${p.id}`} valor={p.valor} moeda aoMudar={(n) => mudar({ valor: n })} />
                       </td>
-                      <td className="num">{fmtMoeda(recebido)}</td>
+                      <td className="num">
+                        {fmtMoeda(recebido)}
+                        {ligados.map((l) => (
+                          <div key={l.id} className="peq muted">
+                            {fmtData(l.data)}: {fmtMoeda(l.valor)}{' '}
+                            <BotaoConfirmar
+                              className="btn perigo mini"
+                              confirmar="Desfazer?"
+                              title="Desfazer este recebimento (apaga a receita do Financeiro)"
+                              aoConfirmar={() => atualizar((o) => ({ ...o, lancamentos: o.lancamentos.filter((x) => x.id !== l.id) }))}
+                            >
+                              ✕
+                            </BotaoConfirmar>
+                          </div>
+                        ))}
+                      </td>
                       <td>
                         <Tag tom={tom}>{rot}</Tag>
                         {diasAtraso > 0 && <span className="peq neg"> {diasAtraso} d</span>}
+                        {aberto > 0.01 && recebendo?.id !== p.id && (
+                          <div style={{ marginTop: 4 }}>
+                            <button className="btn mini" onClick={() => setRecebendo({ id: p.id, data: hojeISO(), valor: String(Math.round(aberto * 100) / 100).replace('.', ',') })}>
+                              Registrar recebimento
+                            </button>
+                          </div>
+                        )}
                       </td>
                       <td>
-                        <button className="btn perigo mini" title="Excluir parcela" onClick={() => setC({ parcelas: c.parcelas.filter((x) => x.id !== p.id) })}>
+                        <BotaoConfirmar className="btn perigo mini" confirmar="Excluir?" title="Excluir parcela" aoConfirmar={() => setC({ parcelas: c.parcelas.filter((x) => x.id !== p.id) })}>
                           ✕
-                        </button>
+                        </BotaoConfirmar>
                       </td>
                     </tr>
+                    {recebendo?.id === p.id && (
+                      <tr className="linha-receber">
+                        <td colSpan={6}>
+                          <div className="linha" style={{ alignItems: 'flex-end' }}>
+                            <b className="peq">Recebimento de “{p.descricao}”</b>
+                            <label className="campo" style={{ maxWidth: 170 }}>
+                              Data do recebimento
+                              <input id="rec-data" type="date" value={recebendo.data} onChange={(e) => setRecebendo({ ...recebendo, data: e.target.value })} />
+                            </label>
+                            <label className="campo" style={{ maxWidth: 170 }}>
+                              Valor recebido (R$)
+                              <input id="rec-valor" inputMode="decimal" value={recebendo.valor} onChange={(e) => setRecebendo({ ...recebendo, valor: e.target.value })} />
+                            </label>
+                            <button
+                              className="btn"
+                              onClick={() => {
+                                const valor = paraNumero(recebendo.valor);
+                                if (!(valor > 0) || !recebendo.data) return;
+                                atualizar((o) => ({
+                                  ...o,
+                                  lancamentos: [
+                                    ...o.lancamentos,
+                                    {
+                                      id: uid(),
+                                      data: recebendo.data,
+                                      tipo: 'receita',
+                                      categoria: /sinal|adiant/i.test(p.descricao) ? 'adiantamento' : 'medicao',
+                                      descricao: `Recebimento – ${p.descricao}`,
+                                      valor,
+                                      parcelaId: p.id,
+                                    },
+                                  ],
+                                }));
+                                setRecebendo(null);
+                              }}
+                            >
+                              Confirmar
+                            </button>
+                            <button className="btn sec" onClick={() => setRecebendo(null)}>
+                              Cancelar
+                            </button>
+                          </div>
+                          <div className="muted peq" style={{ marginTop: '.3rem' }}>
+                            Pode ser um valor parcial; o restante continua em aberto. Se vier a mais, o excedente quita a próxima parcela.
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>

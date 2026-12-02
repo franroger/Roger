@@ -30,11 +30,20 @@ export interface AnaliseContrato {
 export function analisarContrato(obra: Obra, data: string, diasAtrasoProjetado: number, medidoVenda: number): AnaliseContrato {
   const c = obra.contrato;
   const parcelas = [...(c?.parcelas ?? [])].sort((a, b) => (a.dataPrevista < b.dataPrevista ? -1 : 1));
-  let saldo = obra.lancamentos.filter((l) => l.tipo === 'receita' && l.data <= data).reduce((s, l) => s + l.valor, 0);
-  const recebidoTotal = saldo;
+  const receitas = obra.lancamentos.filter((l) => l.tipo === 'receita' && l.data <= data);
+  const recebidoTotal = receitas.reduce((s, l) => s + l.valor, 0);
+  // 1) recebimentos ligados a uma parcela quitam essa parcela
+  const ids = new Set(parcelas.map((p) => p.id));
+  const ligado = new Map<string, number>();
+  for (const l of receitas) if (l.parcelaId && ids.has(l.parcelaId)) ligado.set(l.parcelaId, (ligado.get(l.parcelaId) ?? 0) + l.valor);
+  // 2) o resto (receitas sem parcela + excedentes) quita as demais pela ordem de vencimento
+  let saldo = receitas.filter((l) => !l.parcelaId || !ids.has(l.parcelaId)).reduce((s, l) => s + l.valor, 0);
+  for (const p of parcelas) saldo += Math.max(0, (ligado.get(p.id) ?? 0) - p.valor);
   const analisadas = parcelas.map((p) => {
-    const recebido = Math.min(p.valor, Math.max(0, saldo));
-    saldo -= recebido;
+    const direto = Math.min(p.valor, ligado.get(p.id) ?? 0);
+    const doSaldo = Math.min(p.valor - direto, Math.max(0, saldo));
+    saldo -= doSaldo;
+    const recebido = direto + doSaldo;
     let situacao: SituacaoParcela;
     if (recebido >= p.valor - 0.01) situacao = 'recebida';
     else if (p.dataPrevista < data) situacao = 'vencida';

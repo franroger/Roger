@@ -56,6 +56,8 @@ export interface Lancamento {
   categoria: CategoriaDespesa | 'medicao' | 'adiantamento' | 'outros';
   descricao: string;
   valor: number;
+  /** Receita: parcela do cronograma de recebimentos que este recebimento quita. */
+  parcelaId?: string;
 }
 
 export interface Obra {

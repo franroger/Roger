@@ -97,3 +97,29 @@ Recife , 30 de Março de 2026`;
     expect(ps.reduce((s, p) => s + p.valor, 0)).toBeCloseTo(533000);
   });
 });
+
+describe('recebimentos ligados às parcelas', () => {
+  it('recebimento ligado quita a parcela certa; os sem parcela quitam por vencimento', () => {
+    const o = obraExemplo();
+    const parcelas = [
+      { id: 'p1', descricao: 'Sinal', dataPrevista: '2026-03-30', valor: 70000 },
+      { id: 'p2', descricao: 'Parcela 01', dataPrevista: '2026-05-15', valor: 23150 },
+      { id: 'p3', descricao: 'Parcela 02', dataPrevista: '2026-06-15', valor: 23150 },
+    ];
+    const obra = {
+      ...o,
+      contrato: { ...o.contrato!, parcelas },
+      lancamentos: [
+        // pagou a parcela 02 antes da 01 (ligado), e 70 mil sem parcela
+        { id: 'r1', data: '2026-06-10', tipo: 'receita' as const, categoria: 'medicao' as const, descricao: '', valor: 23150, parcelaId: 'p3' },
+        { id: 'r2', data: '2026-04-01', tipo: 'receita' as const, categoria: 'adiantamento' as const, descricao: '', valor: 70000 },
+      ],
+    };
+    const ac = analisarContrato(obra, '2026-07-01', 0, 0);
+    expect(ac.parcelas.map((x) => [x.parcela.id, x.recebido, x.situacao])).toEqual([
+      ['p1', 70000, 'recebida'],
+      ['p2', 0, 'vencida'],
+      ['p3', 23150, 'recebida'],
+    ]);
+  });
+});
