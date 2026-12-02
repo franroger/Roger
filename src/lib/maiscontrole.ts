@@ -191,16 +191,30 @@ export function interpretarComentario(txt: string, obra: Obra, item?: ItemOrcame
     if (f) r.fase = f.nome;
   }
 
+  // "platibanda" = nível acima do último pavimento: "platibanda ao 4", "do 6 à platibanda", "platibanda"
+  let platib = false;
+  if (r.local && (r.local.platibanda ?? 0) > 0 && /platibanda/.test(t)) {
+    const topo = r.local.pavimentos + 1;
+    const desce = t.match(/(?:da\s+|na\s+)?platibanda\s+(?:ao|a|ate)\s+(?:o\s+)?(\d{1,3})/);
+    const sobe = t.match(/(?:do\s+)?(\d{1,3})\s*[ºo°]?\s*(?:pav\w*\s*)?(?:ao|a|à|ate)\s+(?:a\s+)?platibanda/);
+    const m = desce ?? sobe;
+    if (desce) [r.pavDe, r.pavAte] = [topo, Number(desce[1])];
+    else if (sobe) [r.pavDe, r.pavAte] = [Number(sobe[1]), topo];
+    else r.pavDe = r.pavAte = topo;
+    t = m ? t.replace(m[0], ' ') : t.replace(/(?:na\s+|da\s+)?platibanda/, ' ');
+    platib = true;
+  }
   // Pavimentos: "pav 12 ao 8", "do 12 ao 8", "12º ao 8º", "pavimentos 12-8"
-  const mp =
-    t.match(/pav\w*\.?\s*(?:do\s+)?(\d{1,3})\s*[ºo°]?\s*(?:ao|a|ate|-|\/)\s*(?:o\s+)?(\d{1,3})/) ??
+  const mp = platib
+    ? null
+    : t.match(/pav\w*\.?\s*(?:do\s+)?(\d{1,3})\s*[ºo°]?\s*(?:ao|a|ate|-|\/)\s*(?:o\s+)?(\d{1,3})/) ??
     t.match(/\bdo\s+(\d{1,3})\s*[ºo°]?\s*(?:pav\w*\s*)?(?:ao|a|ate)\s+(?:o\s+)?(\d{1,3})\s*[ºo°]?/) ??
     t.match(/\b(\d{1,3})\s*[ºo°]\s*(?:ao|a|ate|-)\s*(\d{1,3})\s*[ºo°]/);
   if (mp) {
     r.pavDe = Number(mp[1]);
     r.pavAte = Number(mp[2]);
     t = t.replace(mp[0], ' ');
-  } else {
+  } else if (!platib) {
     const um = t.match(/(\d{1,3})\s*[ºo°]\s*pav\w*|pav\w*\.?\s*(\d{1,3})\b/);
     if (um) {
       r.pavDe = r.pavAte = Number(um[1] ?? um[2]);

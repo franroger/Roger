@@ -129,6 +129,8 @@ export interface Local {
   larguras?: number[];
   /** Altura de cada pavimento (m), do 1º ao último. Sem isso, todos iguais. */
   alturas?: number[];
+  /** Altura da platibanda acima do último pavimento (m). Vira uma linha a mais no topo do mapa. */
+  platibanda?: number;
 }
 
 /** Registro de produção do diário de obra. */

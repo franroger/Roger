@@ -55,15 +55,29 @@ export function fracaoPrumada(local: Local, prumada?: number): number {
   return 1 / n;
 }
 
-/** Parte da altura do local que cabe a um pavimento (alturas informadas ou todas iguais). */
-export function fracaoPavimento(local: Local, pavimento?: number): number {
+/** Número de linhas do mapa: pavimentos + platibanda (se houver). A platibanda é o nível `pavimentos + 1`. */
+export const niveis = (local: Local) => Math.max(1, local.pavimentos) + ((local.platibanda ?? 0) > 0 ? 1 : 0);
+export const ehPlatibanda = (local: Local, nivel: number) => (local.platibanda ?? 0) > 0 && nivel === Math.max(1, local.pavimentos) + 1;
+
+/**
+ * Altura de cada nível (pavimentos e platibanda). Sem alturas informadas, os pavimentos
+ * contam iguais (1 cada) e a platibanda também conta como um nível igual.
+ */
+function alturasNiveis(local: Local): number[] {
   const n = Math.max(1, local.pavimentos);
   const A = local.alturas;
-  if (pavimento && A && A.length >= n) {
-    const soma = A.slice(0, n).reduce((s, x) => s + (x || 0), 0);
-    if (soma > 0) return (A[pavimento - 1] || 0) / soma;
-  }
-  return 1 / n;
+  const completas = !!A && A.length >= n && A.slice(0, n).every((x) => x > 0);
+  const h = completas ? A!.slice(0, n) : Array.from({ length: n }, () => 1);
+  if ((local.platibanda ?? 0) > 0) h.push(completas ? local.platibanda! : 1);
+  return h;
+}
+
+/** Parte da altura do local que cabe a um nível (pavimento ou platibanda). */
+export function fracaoPavimento(local: Local, pavimento?: number): number {
+  const h = alturasNiveis(local);
+  const soma = h.reduce((s, x) => s + x, 0);
+  if (pavimento && pavimento >= 1 && pavimento <= h.length) return h[pavimento - 1] / soma;
+  return 1 / h.length;
 }
 
 /** Quantidade de um conjunto de panos ("prumada-pavimento"). */
@@ -93,7 +107,7 @@ export function areaPelosPanos(local: Local): number | null {
   const A = local.alturas?.slice(0, local.pavimentos) ?? [];
   if (L.length < local.prumadas || A.length < local.pavimentos) return null;
   const l = L.reduce((s, x) => s + (x || 0), 0);
-  const h = A.reduce((s, x) => s + (x || 0), 0);
+  const h = A.reduce((s, x) => s + (x || 0), 0) + (local.platibanda ?? 0);
   return l > 0 && h > 0 ? l * h : null;
 }
 
@@ -164,7 +178,8 @@ export function quantidadeExecutada(obra: Obra, itemId: string, data: string): n
 
 /** Lista de pavimentos de cima para baixo, como o balancim desce. */
 export function pavimentosDeCima(local: Local): number[] {
-  return Array.from({ length: Math.max(1, local.pavimentos) }, (_, k) => local.pavimentos - k);
+  const n = niveis(local);
+  return Array.from({ length: n }, (_, k) => n - k);
 }
 
 /**
@@ -187,7 +202,7 @@ export function apontamentoDeTrecho(
   let repetidos = 0;
   for (const pr of prumadas) {
     if (pr < 1 || pr > local.prumadas) continue;
-    for (let pv = Math.max(1, a); pv <= Math.min(local.pavimentos, b); pv++) {
+    for (let pv = Math.max(1, a); pv <= Math.min(niveis(local), b); pv++) {
       const k = chavePano(pr, pv);
       if (feitos.has(k)) repetidos++;
       else panos.push(k);

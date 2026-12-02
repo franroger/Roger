@@ -73,3 +73,30 @@ describe('tamanho dos panos', () => {
     expect(quantidadeDoApontamento(o, ap)).toBeCloseTo(600 * (4 / 6) * (4 / 6));
   });
 });
+
+describe('platibanda', () => {
+  it('entra como nível acima do último pavimento, na proporção da altura', async () => {
+    const { fracaoPavimento, pavimentosDeCima, apontamentoDeTrecho, niveis } = await import('./producao');
+    const o = obra();
+    const f = { ...o.locais![0], pavimentos: 6, prumadas: 2, alturas: [3, 3, 3, 3, 3, 3], platibanda: 2 };
+    o.locais![0] = f;
+    expect(niveis(f)).toBe(7);
+    expect(pavimentosDeCima(f)[0]).toBe(7);
+    expect(fracaoPavimento(f, 7)).toBeCloseTo(2 / 20);
+    expect(fracaoPavimento(f, 1)).toBeCloseTo(3 / 20);
+    // trecho da platibanda ao 5º = níveis 7, 6, 5 numa prumada
+    const r = apontamentoDeTrecho(o, o.itens[0], f, '2026-01-05', [1], 7, 5);
+    expect(r.apontamento!.panos).toEqual(['1-5', '1-6', '1-7']);
+    expect(r.apontamento!.quantidade).toBeCloseTo(600 * 0.5 * (8 / 20)); // metade da largura × (3+3+2)/20 da altura
+  });
+
+  it('o comentário do RDO entende "platibanda"', async () => {
+    const { interpretarComentario } = await import('./maiscontrole');
+    const o = obra();
+    o.locais = [{ id: 'a', nome: 'Bloco A', tipo: 'fachada', area: 1000, pavimentos: 6, prumadas: 54, platibanda: 2 }];
+    expect(interpretarComentario('Bloco A, P12, platibanda ao 4', o)).toMatchObject({ prumadas: [12], pavDe: 7, pavAte: 4 });
+    expect(interpretarComentario('Bloco A P3 do 6 à platibanda', o)).toMatchObject({ prumadas: [3], pavDe: 6, pavAte: 7 });
+    expect(interpretarComentario('Bloco A, P5, platibanda', o)).toMatchObject({ prumadas: [5], pavDe: 7, pavAte: 7 });
+    expect(interpretarComentario('Bloco A, P5, pav 6 ao 3', o)).toMatchObject({ pavDe: 6, pavAte: 3 });
+  });
+});

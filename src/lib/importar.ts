@@ -352,8 +352,10 @@ export function importarDiario(obra: Obra, linhas: Linha[]): ResultadoImportacao
     const equipe = texto(campo(l, ['equipe', 'encarregado', 'responsavel']));
     const observacao = texto(campo(l, ['observacao', 'obs', 'ocorrencia']));
     const prumadas = lerPrumadas(texto(campo(l, ['prumada', 'balancim', 'pano', 'coluna'])));
-    const pavDe = paraNumero(campo(l, ['pavimento inicial', 'pav inicial', 'do pavimento', 'de pav', 'pavimento de', 'de']));
-    const pavAte = paraNumero(campo(l, ['pavimento final', 'pav final', 'ate o pavimento', 'ate pav', 'pavimento ate', 'ate']));
+    // "Platibanda" na coluna de pavimento = nível acima do último pavimento
+    const pav = (v: unknown) => (/platib/i.test(texto(v)) && local && (local.platibanda ?? 0) > 0 ? local.pavimentos + 1 : paraNumero(v));
+    const pavDe = pav(campo(l, ['pavimento inicial', 'pav inicial', 'do pavimento', 'de pav', 'pavimento de', 'de']));
+    const pavAte = pav(campo(l, ['pavimento final', 'pav final', 'ate o pavimento', 'ate pav', 'pavimento ate', 'ate']));
     const qtd = paraNumero(campo(l, ['quantidade', 'qtd', 'qtde', 'producao']));
     const pctBruto = campo(l, ['% concluido', '% acumulado', 'percentual', 'concluido', '% executado']);
     let pct: number | undefined = texto(pctBruto) ? paraNumero(pctBruto) : undefined;

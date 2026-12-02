@@ -19,6 +19,8 @@ import {
   quantidadeDoApontamento,
   fracaoPrumada,
   fracaoPavimento,
+  niveis,
+  ehPlatibanda,
   quantidadeExecutada,
   quantidadePorLocal,
 } from '../lib/producao';
@@ -199,7 +201,7 @@ export default function DiarioObra({ obra, atualizar }: Props) {
                 {locais.map((l) => {
                   const mudar = (p: Partial<Local>) => setLocais((ls) => ls.map((x) => (x.id === l.id ? { ...x, ...p } : x)));
                   const fach = ehFachada(l);
-                  const panos = Math.max(1, l.pavimentos) * Math.max(1, l.prumadas);
+                  const panos = niveis(l) * Math.max(1, l.prumadas);
                   return (
                     <tr key={l.id}>
                       <td>
@@ -224,7 +226,8 @@ export default function DiarioObra({ obra, atualizar }: Props) {
                         {fach ? (
                           <>
                             <div className="peq">
-                              {panos} panos · {l.larguras?.length || l.alturas?.length ? 'tamanhos próprios' : `iguais (${fmtNum(l.area / panos)} cada)`}
+                              {panos} panos{(l.platibanda ?? 0) > 0 ? ` (com platibanda de ${fmtNum(l.platibanda!)} m)` : ''} ·{' '}
+                              {l.larguras?.length || l.alturas?.length ? 'tamanhos próprios' : `iguais (${fmtNum(l.area / panos)} cada)`}
                             </div>
                             <button className="btn sec mini" onClick={() => setEditandoPanos(editandoPanos === l.id ? null : l.id)}>
                               {editandoPanos === l.id ? 'Fechar' : 'Tamanhos dos panos'}
@@ -716,8 +719,8 @@ function MapaFachada({ obra, hoje, addApontamentos }: { obra: Obra; hoje: string
   if (!item || !local) return null;
   const porPano = qtdPorPano(obra, item, local);
   /** Altura da linha no desenho, na proporção da altura do pavimento (24 px = pavimento médio). */
-  const alturaLinha = (pv: number) => Math.round(Math.min(48, Math.max(16, 24 * fracaoPavimento(local, pv) * Math.max(1, local.pavimentos))));
-  const total = Math.max(1, local.pavimentos) * Math.max(1, local.prumadas);
+  const alturaLinha = (pv: number) => Math.round(Math.min(48, Math.max(16, 24 * fracaoPavimento(local, pv) * niveis(local))));
+  const total = niveis(local) * Math.max(1, local.prumadas);
   const limpar = () => setSelecao(new Set());
 
   const alternar = (k: string) => {
@@ -819,8 +822,12 @@ function MapaFachada({ obra, hoje, addApontamentos }: { obra: Obra; hoje: string
           ))}
           {pavimentosDeCima(local).map((pv) => (
             <div key={pv} style={{ display: 'contents' }}>
-              <div className="mapa-pav peq muted" style={{ height: alturaLinha(pv) }} title={local.alturas?.[pv - 1] ? `${fmtNum(local.alturas[pv - 1])} m` : undefined}>
-                {pv}º
+              <div
+                className="mapa-pav peq muted"
+                style={{ height: alturaLinha(pv) }}
+                title={ehPlatibanda(local, pv) ? `Platibanda (${fmtNum(local.platibanda!)} m)` : local.alturas?.[pv - 1] ? `${fmtNum(local.alturas[pv - 1])} m` : undefined}
+              >
+                {ehPlatibanda(local, pv) ? 'Platib.' : `${pv}º`}
               </div>
               {Array.from({ length: local.prumadas }, (_, k) => {
                 const ch = chavePano(k + 1, pv);
@@ -832,7 +839,7 @@ function MapaFachada({ obra, hoje, addApontamentos }: { obra: Obra; hoje: string
                     type="button"
                     className={`pano ${dataFeito ? 'feito' : sel ? 'sel' : ''}`}
                     style={{ height: alturaLinha(pv) }}
-                    title={dataFeito ? `Prumada ${k + 1}, ${pv}º pav. — executado em ${fmtData(dataFeito)}` : `Prumada ${k + 1}, ${pv}º pav.`}
+                    title={`Prumada ${k + 1}, ${ehPlatibanda(local, pv) ? 'platibanda' : `${pv}º pav.`}${dataFeito ? ` — executado em ${fmtData(dataFeito)}` : ''}`}
                     aria-pressed={sel}
                     onClick={() => alternar(ch)}
                   />
@@ -974,6 +981,7 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
   const [alt, setAlt] = useState<string[]>(() => Array.from({ length: nV }, (_, k) => txt(local.alturas?.[k])));
   const [todasL, setTodasL] = useState('');
   const [todasA, setTodasA] = useState('');
+  const [plat, setPlat] = useState(txt(local.platibanda));
   const nums = (l: string[]) => l.map((x) => paraNumero(x));
   const L = nums(larg);
   const A = nums(alt);
@@ -982,13 +990,15 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
   const parcialL = L.some((x) => x > 0) && !completoL;
   const parcialA = A.some((x) => x > 0) && !completoA;
   const somaL = L.reduce((s, x) => s + x, 0);
-  const somaA = A.reduce((s, x) => s + x, 0);
+  const platN = paraNumero(plat);
+  const somaA = A.reduce((s, x) => s + x, 0) + (platN > 0 ? platN : 0);
   const area = completoL && completoA ? somaL * somaA : null;
 
   const salvar = (usarArea: boolean) =>
     aoSalvar({
       larguras: completoL ? L : undefined,
       alturas: completoA ? A : undefined,
+      platibanda: platN > 0 ? platN : undefined,
       ...(usarArea && area ? { area: Math.round(area * 100) / 100 } : {}),
     });
 
@@ -997,7 +1007,7 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
       <div className="linha entre">
         <h3 style={{ margin: 0 }}>Tamanhos dos panos — {local.nome}</h3>
         <span className="muted peq">
-          {nP} prumadas × {nV} pavimentos = {nP * nV} panos
+          {nP} prumadas × {nV + (paraNumero(plat) > 0 ? 1 : 0)} níveis = {nP * (nV + (paraNumero(plat) > 0 ? 1 : 0))} panos
         </span>
       </div>
       <p className="muted peq">
@@ -1075,8 +1085,20 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
       </div>
       {parcialA && <div className="aviso">Faltam alturas: preencha todos os pavimentos (ou limpe todos) para valerem.</div>}
 
+      <h4>Platibanda</h4>
+      <div className="linha" style={{ alignItems: 'flex-end' }}>
+        <label className="campo" style={{ maxWidth: 160 }}>
+          Altura da platibanda (m)
+          <input id="pan-plat" inputMode="decimal" value={plat} onChange={(e) => setPlat(e.target.value)} placeholder="0 = sem platibanda" />
+        </label>
+        <span className="muted peq" style={{ maxWidth: 520 }}>
+          Vira uma linha a mais no topo do mapa (“Platib.”). No RDO: “Bloco A, P12, platibanda ao 4” ou “do 6 à platibanda”.
+          {platN > 0 && !completoA && ' Informe também a altura dos pavimentos para a platibanda entrar na proporção certa.'}
+        </span>
+      </div>
+
       <div className="resumo-panos peq">
-        Largura total: <b>{completoL ? `${fmtNum(somaL)} m` : '—'}</b> · Altura total: <b>{completoA ? `${fmtNum(somaA)} m` : '—'}</b> · Área pelas medidas:{' '}
+        Largura total: <b>{completoL ? `${fmtNum(somaL)} m` : '—'}</b> · Altura total{platN > 0 ? ' (com platibanda)' : ''}: <b>{completoA ? `${fmtNum(somaA)} m` : '—'}</b> · Área pelas medidas:{' '}
         <b>{area ? `${fmtNum(area)} m²` : '— (preencha larguras e alturas)'}</b> · Área cadastrada: <b>{fmtNum(local.area)}</b>
       </div>
 
@@ -1089,7 +1111,7 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
             Salvar e usar {fmtNum(area)} m² como área
           </button>
         )}
-        <button className="btn sec" onClick={() => aoSalvar({ larguras: undefined, alturas: undefined })}>
+        <button className="btn sec" onClick={() => aoSalvar({ larguras: undefined, alturas: undefined, platibanda: platN > 0 ? platN : undefined })}>
           Voltar a panos iguais
         </button>
         <button className="btn sec" onClick={aoCancelar}>
