@@ -435,7 +435,12 @@ export default function DiarioObra({ obra, atualizar }: Props) {
       <ServicosPorPercentual obra={obra} atualizar={atualizar} />
 
       {/* ---------------- MAPA DA FACHADA ---------------- */}
-      <MapaFachada obra={obra} hoje={hoje} addApontamentos={addApontamentos} atualizarLocal={(id, patch) => setLocais((ls) => ls.map((x) => (x.id === id ? { ...x, ...patch } : x)))} />
+      <MapaFachada
+        obra={obra}
+        hoje={hoje}
+        addApontamentos={addApontamentos}
+        trocarApontamentos={(fn) => atualizar((o) => ({ ...o, apontamentos: fn(o) }))}
+        atualizarLocal={(id, patch) => setLocais((ls) => ls.map((x) => (x.id === id ? { ...x, ...patch } : x)))} />
 
       {/* ---------------- LANÇAMENTO DO DIÁRIO ---------------- */}
       <div className="card" id="form-producao">
@@ -853,11 +858,13 @@ function MapaFachada({
   obra,
   hoje,
   addApontamentos,
+  trocarApontamentos,
   atualizarLocal,
 }: {
   obra: Obra;
   hoje: string;
   addApontamentos: (a: Apontamento[]) => void;
+  trocarApontamentos: (fn: (o: Obra) => Apontamento[]) => void;
   atualizarLocal: (id: string, patch: Partial<Local>) => void;
 }) {
   const GERAL = '__geral';
@@ -913,7 +920,6 @@ function MapaFachada({
     }
     return { pr, ex, n: itensDoLocal.length };
   };
-  const prontoNoAlvo = (k: string) => [...alvo].every((id) => estadosPorItem.get(id)?.get(k)?.situacao === 'pronto');
   const limpar = () => setSelecao(new Set());
   const trocarVisao = (fn: () => void) => {
     fn();
@@ -929,7 +935,7 @@ function MapaFachada({
   };
   const alternar = (k: string) => {
     if (formato) return alternarFormato(k);
-    if (!existe(k) || (alvo.size && prontoNoAlvo(k))) return;
+    if (!existe(k)) return;
     setSelecao((s) => {
       const n = new Set(s);
       if (n.has(k)) n.delete(k);
@@ -949,7 +955,7 @@ function MapaFachada({
     }
     setSelecao((s) => {
       const n = new Set(s);
-      const livres = chaves.filter((k) => existe(k) && !prontoNoAlvo(k));
+      const livres = chaves.filter((k) => existe(k));
       const todas = livres.every((k) => n.has(k));
       livres.forEach((k) => (todas ? n.delete(k) : n.add(k)));
       return n;
@@ -959,7 +965,7 @@ function MapaFachada({
     if (formato) return;
     setSelecao((s) => {
       const n = new Set(s);
-      const livres = Array.from({ length: local.prumadas }, (_, k) => chavePano(k + 1, pv)).filter((k) => existe(k) && !prontoNoAlvo(k));
+      const livres = Array.from({ length: local.prumadas }, (_, k) => chavePano(k + 1, pv)).filter((k) => existe(k));
       const todas = livres.every((k) => n.has(k));
       livres.forEach((k) => (todas ? n.delete(k) : n.add(k)));
       return n;
@@ -995,6 +1001,27 @@ function MapaFachada({
     setMsg(
       `${selecao.size} pano(s) marcados como ${situacao === 'execucao' ? 'em execução' : 'prontos'} em ${total} serviço(s)${de && de < ate ? `, de ${fmtData(de)} a ${fmtData(ate)}` : `, em ${fmtData(ate)}`}.`,
     );
+    limpar();
+  };
+
+  /** Desmarca os panos selecionados nos serviços escolhidos: o pano volta a ficar em branco (a executar). */
+  const desmarcar = () => {
+    if (!selecao.size || !alvo.size) return;
+    const soFase = !geral && item && fase ? { itemId: item.id, fase } : null;
+    const afeta = (a: Apontamento) =>
+      a.localId === local.id && alvo.has(a.itemId) && !!a.panos?.some((k) => selecao.has(k)) && (!soFase || a.itemId !== soFase.itemId || (a.fase ?? '') === soFase.fase);
+    const n = (obra.apontamentos ?? []).filter(afeta).length;
+    if (!n) return setMsg('Esses panos já estão em branco nos serviços escolhidos.');
+    trocarApontamentos((o) =>
+      (o.apontamentos ?? []).flatMap((a) => {
+        if (!afeta(a)) return [a];
+        const resto = a.panos!.filter((k) => !selecao.has(k));
+        if (!resto.length) return [];
+        const novo = { ...a, panos: resto };
+        return [{ ...novo, quantidade: quantidadeDoApontamento(o, novo) }];
+      }),
+    );
+    setMsg(`${selecao.size} pano(s) desmarcados (voltaram a ficar em branco) em ${n} registro(s) do diário.`);
     limpar();
   };
 
@@ -1234,6 +1261,15 @@ function MapaFachada({
             <button className="btn sec" disabled={!selecao.size || !alvo.size} onClick={() => registrar('execucao')}>
               Marcar em execução
             </button>
+            <BotaoConfirmar
+              className="btn perigo"
+              disabled={!selecao.size || !alvo.size}
+              confirmar={`Deixar ${selecao.size} pano(s) em branco?`}
+              aoConfirmar={desmarcar}
+              title="Apaga a marcação (pronto ou em execução) dos panos selecionados, nos serviços marcados em “Aplicar aos serviços”"
+            >
+              Desmarcar (deixar em branco)
+            </BotaoConfirmar>
             {selecao.size > 0 && (
               <button className="btn sec" onClick={limpar}>
                 Limpar seleção
@@ -1244,6 +1280,7 @@ function MapaFachada({
           <div className="muted peq" style={{ marginTop: '.4rem' }}>
             Selecione panos (ou clique no “P” do topo para a coluna, ou no número do pavimento para a linha inteira), marque os serviços em “Aplicar aos
             serviços” e clique em <b>prontos</b> ou <b>em execução</b>. Com “De” preenchido, o registro vale para o período (o avanço conta na data final).
+            Marcou errado? Selecione os mesmos panos e clique em <b>Desmarcar (deixar em branco)</b>.
           </div>
         </>
       )}

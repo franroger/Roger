@@ -61,12 +61,14 @@ export function BotaoConfirmar({
   aoConfirmar,
   className = 'btn perigo',
   title,
+  disabled,
 }: {
   children: ReactNode;
   confirmar?: ReactNode;
   aoConfirmar: () => void;
   className?: string;
   title?: string;
+  disabled?: boolean;
 }) {
   const [armado, setArmado] = useState(false);
   useEffect(() => {
@@ -79,6 +81,7 @@ export function BotaoConfirmar({
       type="button"
       className={className}
       title={title}
+      disabled={disabled}
       style={armado ? { background: 'var(--bad)', color: '#fff' } : undefined}
       onClick={() => {
         if (armado) {
