@@ -22,7 +22,7 @@ export function ehAdministracao(item: ItemOrcamento): boolean {
 
 /** Serviço que aparece no mapa da fachada: execução, ligado a pelo menos uma fachada. */
 export function vaiNoMapa(obra: Obra, item: ItemOrcamento): boolean {
-  if (ehAdministracao(item)) return false;
+  if (ehAdministracao(item) || !(item.quantidade > 0)) return false; // etapa zerada sai do mapa
   const fachadas = new Set((obra.locais ?? []).filter(ehFachada).map((l) => l.id));
   return (item.locais ?? []).some((id) => fachadas.has(id));
 }
