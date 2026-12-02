@@ -1361,6 +1361,16 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
   const [todasL, setTodasL] = useState('');
   const [todasA, setTodasA] = useState('');
   const [plat, setPlat] = useState(txt(local.platibanda));
+  // formato de cada coluna: quantos pavimentos tem e se tem platibanda
+  const inex0 = new Set(local.inexistentes ?? []);
+  const [andares, setAndares] = useState<number[]>(() =>
+    Array.from({ length: nP }, (_, k) => {
+      for (let v = nV; v >= 1; v--) if (!inex0.has(chavePano(k + 1, v))) return v;
+      return nV;
+    }),
+  );
+  const [temPlat, setTemPlat] = useState<boolean[]>(() => Array.from({ length: nP }, (_, k) => !((local.platibanda ?? 0) > 0 && inex0.has(chavePano(k + 1, nV + 1)))));
+  const [todasAnd, setTodasAnd] = useState('');
   const nums = (l: string[]) => l.map((x) => paraNumero(x));
   const L = nums(larg);
   const A = nums(alt);
@@ -1371,13 +1381,37 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
   const somaL = L.reduce((s, x) => s + x, 0);
   const platN = paraNumero(plat);
   const somaA = A.reduce((s, x) => s + x, 0) + (platN > 0 ? platN : 0);
-  const area = completoL && completoA ? somaL * somaA : null;
+  /** Panos inexistentes pelo formato das colunas (mantém vãos marcados no mapa abaixo do topo de cada coluna). */
+  const novosInexistentes = () => {
+    const out: string[] = [];
+    for (let p = 1; p <= nP; p++) {
+      for (let v = 1; v <= nV; v++) {
+        const k = chavePano(p, v);
+        if (v > andares[p - 1] || inex0.has(k)) out.push(k);
+      }
+      if (platN > 0 && !temPlat[p - 1]) out.push(chavePano(p, nV + 1));
+    }
+    return out;
+  };
+  // área pelas medidas, só dos panos que existem
+  const area =
+    completoL && completoA
+      ? L.reduce((s, l, k) => {
+          let h = 0;
+          for (let v = 1; v <= andares[k]; v++) if (!inex0.has(chavePano(k + 1, v))) h += A[v - 1];
+          if (platN > 0 && temPlat[k]) h += platN;
+          return s + l * h;
+        }, 0)
+      : null;
+  const colunasBaixas = andares.filter((a) => a < nV).length;
+  const semPlat = platN > 0 ? temPlat.filter((t) => !t).length : 0;
 
   const salvar = (usarArea: boolean) =>
     aoSalvar({
       larguras: completoL ? L : undefined,
       alturas: completoA ? A : undefined,
       platibanda: platN > 0 ? platN : undefined,
+      inexistentes: novosInexistentes(),
       ...(usarArea && area ? { area: Math.round(area * 100) / 100 } : {}),
     });
 
@@ -1386,63 +1420,13 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
       <div className="linha entre">
         <h3 style={{ margin: 0 }}>Tamanhos dos panos — {local.nome}</h3>
         <span className="muted peq">
-          {nP} prumadas × {nV + (paraNumero(plat) > 0 ? 1 : 0)} níveis = {nP * (nV + (paraNumero(plat) > 0 ? 1 : 0))} panos
+          {nP} colunas × {nV + (platN > 0 ? 1 : 0)} níveis · <b>{nP * (nV + (platN > 0 ? 1 : 0)) - novosInexistentes().length}</b> panos existem
         </span>
       </div>
       <p className="muted peq">
         Informe as medidas em metros. Deixe uma lista toda em branco para os panos ficarem iguais naquela direção. Os panos já registrados no diário passam a
         valer o tamanho novo.
       </p>
-
-      <h4>Largura de cada coluna de panos (m)</h4>
-      <p className="muted peq" style={{ margin: '0 0 .3rem' }}>
-        Digite a largura real de cada coluna (qualquer medida, ex.: 3,75). Os botões abaixo preenchem todas de uma vez com as medidas mais comuns.
-      </p>
-      <div className="linha" style={{ alignItems: 'flex-end' }}>
-        <span className="peq muted">Todas com:</span>
-        {BALANCINS.map((m) => (
-          <button key={m} className="btn sec mini" onClick={() => setLarg(larg.map(() => String(m)))}>
-            {m} m
-          </button>
-        ))}
-        <label className="campo" style={{ maxWidth: 120 }}>
-          Outra medida
-          <input id="pan-todasL" inputMode="decimal" value={todasL} onChange={(e) => setTodasL(e.target.value)} placeholder="Ex.: 3,5" />
-        </label>
-        <button className="btn sec mini" onClick={() => todasL && setLarg(larg.map(() => todasL))}>
-          Aplicar
-        </button>
-        <button
-          className="btn sec mini"
-          title="Troca medidas como 6,20 ou 3,20 por 6 ou 3 m"
-          onClick={() => setLarg(larg.map((x) => (paraNumero(x) > 0 ? String(nominal(paraNumero(x))) : x)))}
-        >
-          Arredondar para 2, 3, 4, 5 ou 6 m
-        </button>
-        <button className="btn sec mini" onClick={() => setLarg(larg.map(() => ''))}>
-          Limpar
-        </button>
-      </div>
-      <datalist id="medidas-balancim">
-        {BALANCINS.map((m) => (
-          <option key={m} value={m} />
-        ))}
-      </datalist>
-      <div className="grade-medidas">
-        {larg.map((v, k) => (
-          <label key={k} className="campo">
-            P{k + 1}
-            <input
-              id={`pan-l-${k}`}
-              list="medidas-balancim"
-              inputMode="decimal"
-              value={v}
-              onChange={(e) => setLarg(larg.map((x, j) => (j === k ? e.target.value : x)))}
-            />
-          </label>
-        ))}
-      </div>
-      {parcialL && <div className="aviso">Faltam larguras: preencha todas as prumadas (ou limpe todas) para valerem.</div>}
 
       <h4>Altura de cada pavimento (m)</h4>
       <div className="linha" style={{ alignItems: 'flex-end' }}>
@@ -1478,6 +1462,113 @@ function EditorPanos({ local, aoSalvar, aoCancelar }: { local: Local; aoSalvar: 
           {platN > 0 && !completoA && ' Informe também a altura dos pavimentos para a platibanda entrar na proporção certa.'}
         </span>
       </div>
+
+      <h4>Cada coluna: largura (m), pavimentos e platibanda</h4>
+      <p className="muted peq" style={{ margin: '0 0 .3rem' }}>
+        Digite a largura real de cada coluna (qualquer medida, ex.: 3,75) e escolha quantos pavimentos ela tem e se tem platibanda. Faça isso uma vez, ao
+        montar a fachada; depois, no dia a dia, é só marcar os panos prontos no mapa.
+      </p>
+      <div className="linha" style={{ alignItems: 'flex-end' }}>
+        <span className="peq muted">Todas com:</span>
+        {BALANCINS.map((m) => (
+          <button key={m} className="btn sec mini" onClick={() => setLarg(larg.map(() => String(m)))}>
+            {m} m
+          </button>
+        ))}
+        <label className="campo" style={{ maxWidth: 120 }}>
+          Outra medida
+          <input id="pan-todasL" inputMode="decimal" value={todasL} onChange={(e) => setTodasL(e.target.value)} placeholder="Ex.: 3,5" />
+        </label>
+        <button className="btn sec mini" onClick={() => todasL && setLarg(larg.map(() => todasL))}>
+          Aplicar
+        </button>
+        <button
+          className="btn sec mini"
+          title="Troca medidas como 6,20 ou 3,20 por 6 ou 3 m"
+          onClick={() => setLarg(larg.map((x) => (paraNumero(x) > 0 ? String(nominal(paraNumero(x))) : x)))}
+        >
+          Arredondar para 2, 3, 4, 5 ou 6 m
+        </button>
+        <button className="btn sec mini" onClick={() => setLarg(larg.map(() => ''))}>
+          Limpar
+        </button>
+      </div>
+      <datalist id="medidas-balancim">
+        {BALANCINS.map((m) => (
+          <option key={m} value={m} />
+        ))}
+      </datalist>
+      <div className="linha" style={{ alignItems: 'flex-end', marginTop: '.4rem' }}>
+        <span className="peq muted">Formato — todas as colunas com:</span>
+        <select id="pan-todasAnd" value={todasAnd} onChange={(e) => setTodasAnd(e.target.value)} style={{ width: 'auto' }} aria-label="Pavimentos para todas as colunas">
+          <option value="">— pavimentos —</option>
+          {Array.from({ length: nV }, (_, k) => nV - k).map((n) => (
+            <option key={n} value={n}>
+              {n} pavimento{n > 1 ? 's' : ''}
+            </option>
+          ))}
+        </select>
+        <button className="btn sec mini" onClick={() => todasAnd && setAndares(andares.map(() => Number(todasAnd)))}>
+          Aplicar
+        </button>
+        {platN > 0 && (
+          <>
+            <button className="btn sec mini" onClick={() => setTemPlat(temPlat.map(() => true))}>
+              Todas com platibanda
+            </button>
+            <button className="btn sec mini" onClick={() => setTemPlat(temPlat.map(() => false))}>
+              Todas sem platibanda
+            </button>
+          </>
+        )}
+      </div>
+      <div className="grade-medidas grade-colunas">
+        {larg.map((v, k) => (
+          <div key={k} className={`coluna-panos ${andares[k] < nV || (platN > 0 && !temPlat[k]) ? 'diferente' : ''}`}>
+            <label className="campo">
+              P{k + 1} (m)
+              <input
+                id={`pan-l-${k}`}
+                list="medidas-balancim"
+                inputMode="decimal"
+                value={v}
+                onChange={(e) => setLarg(larg.map((x, j) => (j === k ? e.target.value : x)))}
+              />
+            </label>
+            <select
+              value={andares[k]}
+              onChange={(e) => setAndares(andares.map((x, j) => (j === k ? Number(e.target.value) : x)))}
+              aria-label={`Pavimentos da coluna ${k + 1}`}
+              title="Quantos pavimentos esta coluna tem"
+            >
+              {Array.from({ length: nV }, (_, i) => nV - i).map((n) => (
+                <option key={n} value={n}>
+                  {n} pav.
+                </option>
+              ))}
+            </select>
+            {platN > 0 && (
+              <label className="peq" title="Esta coluna tem platibanda?">
+                <input
+                  type="checkbox"
+                  style={{ width: 'auto' }}
+                  checked={temPlat[k]}
+                  onChange={(e) => setTemPlat(temPlat.map((x, j) => (j === k ? e.target.checked : x)))}
+                />{' '}
+                platib.
+              </label>
+            )}
+          </div>
+        ))}
+      </div>
+      {(colunasBaixas > 0 || semPlat > 0) && (
+        <div className="muted peq" style={{ marginTop: '.3rem' }}>
+          {colunasBaixas > 0 && `${colunasBaixas} coluna(s) com menos de ${nV} pavimentos. `}
+          {semPlat > 0 && `${semPlat} coluna(s) sem platibanda. `}
+          Os panos acima delas não existem e saem do cálculo.
+        </div>
+      )}
+      {parcialL && <div className="aviso">Faltam larguras: preencha todas as prumadas (ou limpe todas) para valerem.</div>}
 
       <div className="resumo-panos peq">
         Largura total: <b>{completoL ? `${fmtNum(somaL)} m` : '—'}</b> · Altura total{platN > 0 ? ' (com platibanda)' : ''}: <b>{completoA ? `${fmtNum(somaA)} m` : '—'}</b> · Área pelas medidas:{' '}

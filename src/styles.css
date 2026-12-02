@@ -239,3 +239,8 @@ ol.passos { margin: .4rem 0 .8rem; padding-left: 1.3rem; display: grid; gap: .45
 
 .area-colar { margin-top: .6rem; width: 100%; resize: none; border: 2px dashed var(--brand); border-radius: 8px; padding: .8rem; background: var(--brand-soft); color: var(--ink); text-align: center; font-size: .95rem; cursor: text; }
 .area-colar:focus { outline: 2px solid var(--brand); }
+
+.grade-colunas { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.coluna-panos { display: grid; gap: .2rem; padding: .3rem; border-radius: 6px; }
+.coluna-panos select { padding: .15rem .25rem; font-size: .8rem; }
+.coluna-panos.diferente { background: var(--warn-soft); }
