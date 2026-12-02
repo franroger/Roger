@@ -70,9 +70,11 @@ Na aba **Orçamento e cronograma**, o **Simulador de aditivo** recalcula o valor
 
 Na aba **Diário de obra**, o botão **Importar RDO do Mais Controle** lê os relatórios salvos pelo navegador (`.mht`/`.html`, vários de uma vez): data, clima e condição de cada período, mão de obra, atividades (pelo código da planilha orçamentária), status e comentários. O **comentário de cada atividade** deve dizer onde e quanto foi feito, por exemplo `Fachada frente, P3, pav 12 ao 8`, `Cobertura 45 m²`, `Vigas pavimento superior 120 kg` ou `Guarita alvenaria 60%`. Antes de gravar, o aplicativo mostra como entendeu cada atividade; as que não dizem onde nem quanto ficam de fora do avanço.
 
-## Limitações desta versão
+## Onde ficam os dados
 
-- Os dados ficam salvos **no navegador** (localStorage). Use *Backup e dados* para exportar e restaurar. Para vários usuários ao mesmo tempo é preciso um servidor/banco de dados (próximo passo sugerido).
+- **Link publicado no claude.ai:** os dados ficam no armazenamento do próprio link (capacidade `db`), um documento por obra em `obras/<id>` e as listas grandes (andamento, lançamentos, diário, dias do RDO, texto do contrato) divididas em `obras/<id>/partes/…`. Aparecem em qualquer computador ou celular com a mesma conta e para quem receber o link como colaborador. As alterações são gravadas 1,5 s depois da última edição; o indicador no topo mostra "Salvando…" / "Tudo salvo".
+- **Aplicativo instalado (`npm run dev`):** os dados ficam no navegador (localStorage). Use *Backup e dados* para exportar e restaurar.
+- Duas pessoas editando a **mesma obra ao mesmo tempo**: vale a última gravação.
 - O previsto de cada etapa é distribuído de forma linear entre início e fim.
 
 ## Tecnologia

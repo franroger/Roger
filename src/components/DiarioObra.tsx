@@ -327,11 +327,16 @@ export default function DiarioObra({ obra, atualizar }: Props) {
             <div className="muted peq">Informe UMA das três: quantidade feita hoje, % concluído acumulado, ou trecho da fachada.</div>
           </div>
           <div className="linha">
-            {import.meta.env.VITE_MODO !== 'pagina' && (
-              <button className="btn sec" onClick={() => baixarRdoDaObra(obra)} title="Planilha do RDO com as etapas, locais e fases desta obra">
-                Baixar RDO desta obra
-              </button>
-            )}
+            <button
+              className="btn sec"
+              onClick={async () => {
+                const e = await baixarRdoDaObra(obra);
+                if (e) setMsgF(e);
+              }}
+              title="Planilha do RDO com as etapas, locais e fases desta obra"
+            >
+              Baixar RDO desta obra
+            </button>
             <Importador
               tipo="diario"
               rotulo="Importar RDO / diário"

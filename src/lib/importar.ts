@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import { toISO, uid } from './format';
 import type { Apontamento, CondicaoDia, ItemOrcamento, Lancamento, Medicao, Obra, RegistroDia, TipoExecucao } from './types';
 import { apontamentoDeTrecho, ehFachada, fasesDoItem, lerPrumadas } from './producao';
+import { salvarArquivo } from './plataforma';
 
 export type TipoImportacao = 'orcamento' | 'andamento' | 'financeiro' | 'diario';
 
@@ -249,7 +250,7 @@ export function baixarRdoDaObra(obra: Obra) {
   XLSX.utils.book_append_sheet(wb, prod, 'Produção');
   XLSX.utils.book_append_sheet(wb, dias, 'Dias');
   XLSX.utils.book_append_sheet(wb, cad, 'Cadastro');
-  XLSX.writeFile(wb, `RDO-${(obra.numeroContrato || obra.nome).replace(/[^\w-]+/g, '_').slice(0, 40)}.xlsx`);
+  return salvarArquivo(`RDO-${(obra.numeroContrato || obra.nome).replace(/[^\w-]+/g, '_').slice(0, 40)}.xlsx`, XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer);
 }
 
 const MAPA_CATEGORIA: [string, Lancamento['categoria']][] = [
@@ -418,5 +419,5 @@ export function baixarModelo(tipo: TipoImportacao) {
   const ws = XLSX.utils.aoa_to_sheet(modelos[tipo]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Dados');
-  XLSX.writeFile(wb, `modelo-${tipo}.xlsx`);
+  return salvarArquivo(`modelo-${tipo}.xlsx`, XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer);
 }

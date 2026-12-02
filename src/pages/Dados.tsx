@@ -2,23 +2,19 @@ import { useRef, useState } from 'react';
 import { useStore } from '../lib/store';
 import { obrasExemplo } from '../lib/demoCarteira';
 import { hojeISO, uid } from '../lib/format';
+import { emPaginaPublicada, salvarArquivo } from '../lib/plataforma';
 import type { BancoDados, Obra } from '../lib/types';
 
 export default function Dados() {
-  const { exportar, substituirTudo, salvarObra, obras } = useStore();
+  const { exportar, substituirTudo, salvarObra, obras, estado } = useStore();
   const ref = useRef<HTMLInputElement>(null);
   const refObra = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState('');
   const [pendente, setPendente] = useState<BancoDados | null>(null);
 
-  const baixar = () => {
-    const blob = new Blob([exportar()], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `backup-obras-${hojeISO()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const baixar = async () => {
+    const erro = await salvarArquivo(`backup-obras-${hojeISO()}.json`, exportar());
+    if (erro) setMsg(erro);
   };
 
   return (
@@ -26,17 +22,19 @@ export default function Dados() {
       <h1>Backup e dados</h1>
       <div className="card">
         <h2>Onde ficam os dados</h2>
-        <p className="muted">
-          Nesta versão os dados ficam salvos neste navegador, neste computador. Faça backup com frequência e use o arquivo de backup para levar os
-          dados para outro computador.
-        </p>
-        {import.meta.env.VITE_MODO === 'pagina' && (
-          <div className="aviso">
-            Nesta versão online não é possível baixar arquivos (backup e modelos de planilha). Para isso, use o aplicativo instalado no computador.
-          </div>
+        {estado === 'local' ? (
+          <p className="muted">
+            Nesta versão os dados ficam salvos <b>só neste navegador</b>, neste computador. Faça backup com frequência e use o arquivo de backup para
+            levar os dados para outro computador.
+          </p>
+        ) : (
+          <p className="muted">
+            Os dados ficam no <b>armazenamento do aplicativo</b>, junto com este link: aparecem em qualquer computador ou celular onde você abrir o link
+            com a sua conta, e para quem você compartilhar como colaborador. Mesmo assim, baixe um backup de vez em quando.
+          </p>
         )}
         <div className="linha">
-          <button className="btn" onClick={baixar} disabled={import.meta.env.VITE_MODO === 'pagina'}>
+          <button className="btn" onClick={baixar} disabled={!obras.length}>
             Baixar backup ({obras.length} obra{obras.length === 1 ? '' : 's'})
           </button>
           <button className="btn sec" onClick={() => ref.current?.click()}>
@@ -66,15 +64,17 @@ export default function Dados() {
               }
             }}
           />
-          <button
-            className="btn sec"
-            onClick={() => {
-              obrasExemplo().forEach(salvarObra);
-              setMsg('Obras de exemplo adicionadas.');
-            }}
-          >
-            Adicionar obras de exemplo
-          </button>
+          {!emPaginaPublicada() && (
+            <button
+              className="btn sec"
+              onClick={() => {
+                obrasExemplo().forEach(salvarObra);
+                setMsg('Obras de exemplo adicionadas.');
+              }}
+            >
+              Adicionar obras de exemplo
+            </button>
+          )}
           <input
             ref={ref}
             type="file"

@@ -9,6 +9,7 @@ import type { Recomendacao } from '../lib/recomendacoes';
 import { BarraAvanco, Kpi, Modal, ROTULO_SAUDE, Tag, indiceTom } from '../components/ui';
 import ObraForm from '../components/ObraForm';
 import { obrasExemplo } from '../lib/demoCarteira';
+import { emPaginaPublicada } from '../lib/plataforma';
 
 /* Cores dos gráficos (paleta validada para daltonismo). */
 const COR = {
@@ -42,7 +43,7 @@ const nomeCurto = (o: Obra) => {
 };
 
 export default function PainelGeral() {
-  const { obras, salvarObra } = useStore();
+  const { obras, salvarObra, estado } = useStore();
   const navegar = useNavigate();
   const [nova, setNova] = useState(false);
   const [filtro, setFiltro] = useState<Filtro>('ativas');
@@ -131,7 +132,7 @@ export default function PainelGeral() {
         <div className="muted peq">Situação de todas as obras em {fmtData(hoje)}. Clique em qualquer obra, alerta ou parcela para ver os detalhes.</div>
       </div>
       <div className="linha">
-        {obras.length === 0 && (
+        {obras.length === 0 && !emPaginaPublicada() && (
           <button className="btn sec" onClick={() => obrasExemplo().forEach(salvarObra)}>
             Carregar obras de exemplo
           </button>
@@ -161,10 +162,33 @@ export default function PainelGeral() {
     return (
       <>
         {cabecalho}
-        <div className="card vazio">
-          <h2>Nenhuma obra cadastrada</h2>
-          <p>Cadastre a primeira obra ou carregue as obras de exemplo para ver o painel funcionando.</p>
-        </div>
+        {estado === 'carregando' ? (
+          <div className="card vazio">Carregando as obras…</div>
+        ) : (
+          <div className="card">
+            <h2>Primeiros passos</h2>
+            <ol className="passos">
+              <li>
+                <b>+ Nova obra</b>: nome, cliente, valor e prazo do contrato.
+              </li>
+              <li>
+                Aba <b>Contrato</b>: importe o PDF ou Word do contrato e confira as condições de pagamento; gere as parcelas.
+              </li>
+              <li>
+                Aba <b>Orçamento e cronograma</b>: importe a planilha orçamentária (Excel) com códigos, quantidades, preços, custos e datas.
+              </li>
+              <li>
+                Aba <b>Diário de obra</b>: cadastre fachadas e áreas, e importe os RDOs (Mais Controle ou o modelo em Excel).
+              </li>
+              <li>
+                Aba <b>Financeiro</b>: lance ou importe receitas e despesas.
+              </li>
+            </ol>
+            <p className="muted peq">
+              Já tem uma obra pronta em arquivo (.json), como a Villa Pasárgada? Use <b>Backup e dados → Adicionar obra de arquivo</b>.
+            </p>
+          </div>
+        )}
         {modal}
       </>
     );

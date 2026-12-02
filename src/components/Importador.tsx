@@ -32,11 +32,9 @@ export default function Importador({
         <button className="btn sec" onClick={() => ref.current?.click()}>
           {rotulo}
         </button>
-        {import.meta.env.VITE_MODO !== 'pagina' && (
-          <button className="btn sec mini" onClick={() => baixarModelo(tipo)}>
-            Baixar modelo
-          </button>
-        )}
+        <button className="btn sec mini" onClick={async () => setErro((await baixarModelo(tipo)) ?? '')}>
+          Baixar modelo
+        </button>
         <button className="btn sec mini" onClick={() => setAjuda((x) => !x)}>
           ?
         </button>

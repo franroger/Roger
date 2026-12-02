@@ -207,3 +207,9 @@ th.ordenavel:hover { color: var(--brand); }
 .celula-avanco:hover { outline: 2px solid var(--brand); }
 .celula-avanco:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .mapa-larg { display: block; font-size: .65rem; color: var(--muted); line-height: 1; }
+
+/* Indicador de gravação no topo */
+.estado-salvo { margin-left: auto; font-size: .8rem; padding: .2rem .6rem; border-radius: 999px; background: rgba(255,255,255,.15); color: #fff; white-space: nowrap; }
+.estado-salvo.erro, .estado-salvo.sem-permissao { background: var(--bad); }
+.estado-salvo.salvando, .estado-salvo.carregando { background: rgba(255,255,255,.28); }
+ol.passos { margin: .4rem 0 .8rem; padding-left: 1.3rem; display: grid; gap: .45rem; }
