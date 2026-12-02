@@ -87,3 +87,17 @@ describe('RDO do Mais Controle', () => {
     expect(interpretarComentario('prumadas 1 e 4, pav. 3', o)).toMatchObject({ prumadas: [1, 4], pavDe: 3, pavAte: 3 });
   });
 });
+
+describe('comentários no formato da cartilha do RDO', () => {
+  const obra = {
+    itens: [],
+    locais: [{ id: 'a', nome: 'Bloco A', tipo: 'fachada', area: 100, pavimentos: 6, prumadas: 54, platibanda: 2 }],
+  } as unknown as Obra;
+  it('aceita "P3 a P5", "P3 e P7" e platibanda nos dois sentidos', () => {
+    expect(interpretarComentario('Bloco A, P3 a P5, pav 6 ao 1', obra).prumadas).toEqual([3, 4, 5]);
+    expect(interpretarComentario('Bloco A, P3 e P7, pav 2', obra)).toMatchObject({ prumadas: [3, 7], pavDe: 2, pavAte: 2 });
+    expect(interpretarComentario('Bloco A, P12, platibanda ao 4', obra)).toMatchObject({ pavDe: 7, pavAte: 4 });
+    expect(interpretarComentario('Bloco A, P12, pav 6 a platibanda', obra)).toMatchObject({ pavDe: 6, pavAte: 7 });
+    expect(interpretarComentario('Bloco A, P7, pav 5 ao 2, em execução', obra)).toMatchObject({ situacao: 'execucao', pavDe: 5, pavAte: 2 });
+  });
+});

@@ -274,9 +274,9 @@ export function interpretarComentario(txt: string, obra: Obra, item?: ItemOrcame
   }
 
   // Prumada / balancim: "P3", "prumada 2-4", "balancim 1 e 2"
-  const mpr = t.match(/(?:prumadas?|balanci[mn]s?|\bp)\s*\.?\s*(\d{1,2}(?:\s*(?:-|a|e|,)\s*\d{1,2})*)/);
+  const mpr = t.match(/(?:prumadas?|balanci[mn]s?|\bp)\s*\.?\s*(\d{1,2}(?:\s*(?:-|a|e|,)\s*p?\s*\d{1,2})*)/);
   if (mpr) {
-    r.prumadas = lerPrumadas(mpr[1]);
+    r.prumadas = lerPrumadas(mpr[1].replace(/p/g, '')); // "P3 a P5" = "P3 a 5"
     t = t.replace(mpr[0], ' ');
   }
 
