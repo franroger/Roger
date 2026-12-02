@@ -142,7 +142,10 @@ export interface Local {
 /** Registro de produção do diário de obra. */
 export interface Apontamento {
   id: string;
+  /** Data do registro (ou fim do período). É a data em que o avanço passa a contar. */
   data: string;
+  /** Início do período, quando o registro cobre de uma data a outra. */
+  dataInicio?: string;
   itemId: string;
   localId?: string;
   /** Quantidade executada, na unidade da etapa. */

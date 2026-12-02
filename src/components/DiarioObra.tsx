@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import { executadoItem } from '../lib/calc';
 import { fmtData, fmtNum, fmtPct, hojeISO, uid } from '../lib/format';
 import { baixarRdoDaObra, importarDiario, importarDias, lerRdo, paraNumero } from '../lib/importar';
@@ -14,7 +14,6 @@ import {
   locaisPadrao,
   pavimentosDeCima,
   qtdDosPanos,
-  qtdPorPano,
   quantidadeDoApontamento,
   fracaoPrumada,
   fracaoPavimento,
@@ -533,14 +532,27 @@ export default function DiarioObra({ obra, atualizar }: Props) {
                   const l = locais.find((x) => x.id === a.localId);
                   return (
                     <tr key={a.id}>
-                      <td>{fmtData(a.data)}</td>
+                      <td>
+                        {a.dataInicio ? (
+                          <>
+                            {fmtData(a.dataInicio)}
+                            <div className="peq muted">a {fmtData(a.data)}</div>
+                          </>
+                        ) : (
+                          fmtData(a.data)
+                        )}
+                      </td>
                       <td>
                         {i ? `${i.codigo} ${i.descricao}` : '(etapa excluída)'}
                         {a.fase && <div className="peq muted">Fase: {a.fase}</div>}
                       </td>
                       <td className="peq">
                         {l?.nome ?? 'Etapa inteira'}
-                        {a.panos?.length ? <div className="muted">{a.panos.length} pano(s)</div> : null}
+                        {a.panos?.length ? (
+                          <div className="muted">
+                            {a.panos.length} pano(s){a.situacao === 'execucao' ? ' em execução' : ' prontos'}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="num">
                         {a.percentual != null ? (
@@ -720,37 +732,67 @@ function MapaFachada({
   addApontamentos: (a: Apontamento[]) => void;
   atualizarLocal: (id: string, patch: Partial<Local>) => void;
 }) {
+  const GERAL = '__geral';
   const itens = obra.itens.filter((i) => vaiNoMapa(obra, i));
-  const [itemSel, setItemSel] = useState('');
+  const [itemSel, setItemSel] = useState(GERAL);
   const [localSel, setLocalSel] = useState('');
   const [faseSel, setFaseSel] = useState('');
-  const item = itens.find((i) => i.id === itemSel) ?? itens[0];
-  const locaisItem = item ? locaisDoItem(obra, item).filter(ehFachada) : [];
-  const local = locaisItem.find((l) => l.id === localSel) ?? locaisItem[0];
+  const geral = itemSel === GERAL || !itens.some((i) => i.id === itemSel);
+  const item = geral ? undefined : itens.find((i) => i.id === itemSel);
+  // fachadas disponíveis: as da etapa escolhida, ou todas que têm algum serviço no mapa
+  const fachadasMapa = (obra.locais ?? []).filter((l) => ehFachada(l) && itens.some((i) => (i.locais ?? []).includes(l.id)));
+  const locaisOpc = item ? locaisDoItem(obra, item).filter(ehFachada) : fachadasMapa;
+  const local = locaisOpc.find((l) => l.id === localSel) ?? locaisOpc[0];
   const fases = item ? fasesDoItem(item).filter((x) => x.nome) : [];
   const fase = fases.find((x) => x.nome === faseSel)?.nome ?? fases[0]?.nome ?? '';
+  const itensDoLocal = local ? itens.filter((i) => (i.locais ?? []).includes(local.id)) : [];
+  const [aplicar, setAplicar] = useState<Set<string> | null>(null); // null = padrão (todos na visão geral, a etapa do mapa na visão por etapa)
+  const alvo = aplicar ?? new Set(geral ? itensDoLocal.map((i) => i.id) : item ? [item.id] : []);
   const [selecao, setSelecao] = useState<Set<string>>(new Set());
-  const [dataReg, setDataReg] = useState(hoje);
+  const [de, setDe] = useState('');
+  const [ate, setAte] = useState(hoje);
   const [equipe, setEquipe] = useState('');
   const [msg, setMsg] = useState('');
   const [formato, setFormato] = useState(false);
+  const [tamanhos, setTamanhos] = useState(false);
 
-  const estados = useMemo(() => (item && local ? estadoPanos(obra, item.id, local.id, undefined, fase) : new Map<string, EstadoPano>()), [obra, item, local, fase]);
-  if (!item || !local) return null;
-  const porPano = qtdPorPano(obra, item, local);
+  // situação dos panos por serviço (na visão por etapa, filtrando a fase escolhida)
+  const estadosPorItem = useMemo(() => {
+    const m = new Map<string, Map<string, EstadoPano>>();
+    if (!local) return m;
+    for (const i of itensDoLocal) m.set(i.id, estadoPanos(obra, i.id, local.id, undefined, !geral && item?.id === i.id ? fase : undefined));
+    return m;
+  }, [obra, local, itensDoLocal.map((i) => i.id).join(), geral, item?.id, fase]);
+
+  if (!local || !itensDoLocal.length) return null;
+  const estados = item ? estadosPorItem.get(item.id) ?? new Map<string, EstadoPano>() : new Map<string, EstadoPano>();
   /** Altura da linha no desenho, na proporção da altura do nível (24 px = nível médio). */
   const alturaLinha = (pv: number) => Math.round(Math.min(48, Math.max(16, 24 * fracaoPavimento(local, pv) * niveis(local))));
   const existentes = panosExistentes(local);
-  const prontos = [...estados].filter(([k, e]) => e.situacao === 'pronto' && existe(k)).length;
-  const emExec = [...estados].filter(([k, e]) => e.situacao === 'execucao' && existe(k)).length;
-  const limpar = () => setSelecao(new Set());
-  function existe(k: string) {
-    const [p, v] = k.split('-').map(Number);
-    return panoExiste(local!, p, v);
-  }
   const inexistentes = new Set(local.inexistentes ?? []);
+  const existe = (k: string) => {
+    const [p, v] = k.split('-').map(Number);
+    return panoExiste(local, p, v);
+  };
+  /** Visão geral: quantos serviços estão prontos / em execução num pano. */
+  const resumoPano = (k: string) => {
+    let pr = 0;
+    let ex = 0;
+    for (const i of itensDoLocal) {
+      const e = estadosPorItem.get(i.id)?.get(k);
+      if (e?.situacao === 'pronto') pr++;
+      else if (e?.situacao === 'execucao') ex++;
+    }
+    return { pr, ex, n: itensDoLocal.length };
+  };
+  const prontoNoAlvo = (k: string) => [...alvo].every((id) => estadosPorItem.get(id)?.get(k)?.situacao === 'pronto');
+  const limpar = () => setSelecao(new Set());
+  const trocarVisao = (fn: () => void) => {
+    fn();
+    limpar();
+    setAplicar(null);
+  };
 
-  /** No modo formato, o clique liga/desliga a existência do pano. */
   const alternarFormato = (k: string) => {
     const n = new Set(inexistentes);
     if (n.has(k)) n.delete(k);
@@ -759,7 +801,7 @@ function MapaFachada({
   };
   const alternar = (k: string) => {
     if (formato) return alternarFormato(k);
-    if (!existe(k) || estados.get(k)?.situacao === 'pronto') return;
+    if (!existe(k) || (alvo.size && prontoNoAlvo(k))) return;
     setSelecao((s) => {
       const n = new Set(s);
       if (n.has(k)) n.delete(k);
@@ -770,49 +812,98 @@ function MapaFachada({
   const selecionarPrumada = (pr: number) => {
     const chaves = pavimentosDeCima(local).map((pv) => chavePano(pr, pv));
     if (formato) {
-      // no modo formato, o "P" do topo apaga o pano mais alto que ainda existe na coluna (ou restaura a coluna inteira)
-      const topo = chaves.find((k) => !inexistentes.has(k) && pavimentosDeCima(local).length > 1);
       const n = new Set(inexistentes);
       const existentesCol = chaves.filter((k) => !n.has(k));
       if (existentesCol.length <= 1) chaves.forEach((k) => n.delete(k));
-      else if (topo) n.add(topo);
+      else n.add(existentesCol[0]); // o mais alto que ainda existe
       atualizarLocal(local.id, { inexistentes: [...n] });
       return;
     }
     setSelecao((s) => {
       const n = new Set(s);
-      const livres = chaves.filter((k) => existe(k) && estados.get(k)?.situacao !== 'pronto');
+      const livres = chaves.filter((k) => existe(k) && !prontoNoAlvo(k));
       const todas = livres.every((k) => n.has(k));
       livres.forEach((k) => (todas ? n.delete(k) : n.add(k)));
       return n;
     });
   };
+  const selecionarPavimento = (pv: number) => {
+    if (formato) return;
+    setSelecao((s) => {
+      const n = new Set(s);
+      const livres = Array.from({ length: local.prumadas }, (_, k) => chavePano(k + 1, pv)).filter((k) => existe(k) && !prontoNoAlvo(k));
+      const todas = livres.every((k) => n.has(k));
+      livres.forEach((k) => (todas ? n.delete(k) : n.add(k)));
+      return n;
+    });
+  };
+
   const registrar = (situacao?: 'execucao') => {
-    const panos = [...selecao].filter((k) => existe(k) && !(situacao === 'execucao' && estados.get(k)?.situacao === 'execucao'));
-    if (!panos.length) return;
-    const qtd = qtdDosPanos(obra, item, local, panos) * (situacao === 'execucao' ? PESO_EXECUCAO : 1);
-    addApontamentos([
-      { id: uid(), data: dataReg, itemId: item.id, localId: local.id, fase: fase || undefined, quantidade: qtd, panos, situacao, equipe: equipe || undefined },
-    ]);
+    if (!selecao.size || !alvo.size) return;
+    if (de && de > ate) return setMsg('O início do período não pode ser depois do fim.');
+    const novos: Apontamento[] = [];
+    let total = 0;
+    for (const i of itensDoLocal.filter((x) => alvo.has(x.id))) {
+      const est = estadosPorItem.get(i.id) ?? new Map<string, EstadoPano>();
+      const panos = [...selecao].filter((k) => existe(k) && est.get(k)?.situacao !== 'pronto' && !(situacao === 'execucao' && est.get(k)?.situacao === 'execucao'));
+      if (!panos.length) continue;
+      const qtd = qtdDosPanos(obra, i, local, panos) * (situacao === 'execucao' ? PESO_EXECUCAO : 1);
+      total++;
+      novos.push({
+        id: uid(),
+        data: ate,
+        dataInicio: de && de < ate ? de : undefined,
+        itemId: i.id,
+        localId: local.id,
+        fase: !geral && item?.id === i.id && fase ? fase : undefined,
+        quantidade: qtd,
+        panos,
+        situacao,
+        equipe: equipe || undefined,
+      });
+    }
+    if (!novos.length) return setMsg('Nada a registrar: esses panos já estão nessa situação nos serviços escolhidos.');
+    addApontamentos(novos);
     setMsg(
-      `${panos.length} pano(s) marcados como ${situacao === 'execucao' ? 'em execução' : 'prontos'}${fase ? ` (${fase})` : ''} em ${fmtData(dataReg)}: ${fmtNum(qtd)} ${item.unidade} no avanço.`,
+      `${selecao.size} pano(s) marcados como ${situacao === 'execucao' ? 'em execução' : 'prontos'} em ${total} serviço(s)${de && de < ate ? `, de ${fmtData(de)} a ${fmtData(ate)}` : `, em ${fmtData(ate)}`}.`,
     );
     limpar();
   };
-  const qtdSel = selecao.size ? qtdDosPanos(obra, item, local, [...selecao]) : 0;
+
+  // resumo do cabeçalho
+  let resumo: string;
+  if (geral) {
+    let completos = 0;
+    for (let p = 1; p <= local.prumadas; p++)
+      for (let v = 1; v <= niveis(local); v++) {
+        const k = chavePano(p, v);
+        if (existe(k) && resumoPano(k).pr === itensDoLocal.length) completos++;
+      }
+    resumo = `${completos} de ${existentes} panos com todos os ${itensDoLocal.length} serviços prontos`;
+  } else {
+    const prontos = [...estados].filter(([k, e]) => e.situacao === 'pronto' && existe(k)).length;
+    const emExec = [...estados].filter(([k, e]) => e.situacao === 'execucao' && existe(k)).length;
+    resumo = `${prontos} prontos e ${emExec} em execução de ${existentes} panos (${fmtPct(((prontos + emExec * PESO_EXECUCAO) / Math.max(1, existentes)) * 100, 0)})`;
+  }
 
   return (
     <div className="card">
       <div className="linha entre">
         <h2>Mapa da fachada</h2>
-        <button className={`btn mini ${formato ? '' : 'sec'}`} onClick={() => (setFormato((f) => !f), limpar())}>
-          {formato ? 'Concluir formato' : 'Editar formato da fachada'}
-        </button>
+        <div className="linha">
+          <button className={`btn mini ${tamanhos ? '' : 'sec'}`} onClick={() => setTamanhos((t) => !t)}>
+            {tamanhos ? 'Fechar tamanhos' : 'Tamanhos dos panos'}
+          </button>
+          <button className={`btn mini ${formato ? '' : 'sec'}`} onClick={() => (setFormato((f) => !f), limpar())}>
+            {formato ? 'Concluir formato' : 'Editar formato da fachada'}
+          </button>
+        </div>
       </div>
       <div className="linha" style={{ margin: '.5rem 0' }}>
         <label className="campo" style={{ minWidth: 240, flex: 1 }}>
-          Etapa
-          <select id="mapa-etapa" value={item.id} onChange={(e) => (setItemSel(e.target.value), setFaseSel(''), limpar())}>
+          Mostrar
+          <select id="mapa-etapa" value={geral ? GERAL : item!.id} onChange={(e) => trocarVisao(() => (setItemSel(e.target.value), setFaseSel('')))}>
+            <option value={GERAL}>Visão geral: todos os serviços da fachada</option>
             {itens.map((i) => (
               <option key={i.id} value={i.id}>
                 {i.codigo} {i.descricao}
@@ -823,7 +914,7 @@ function MapaFachada({
         {fases.length > 0 && (
           <label className="campo" style={{ minWidth: 180 }}>
             Fase
-            <select id="mapa-fase" value={fase} onChange={(e) => (setFaseSel(e.target.value), limpar())}>
+            <select id="mapa-fase" value={fase} onChange={(e) => trocarVisao(() => setFaseSel(e.target.value))}>
               {fases.map((x) => (
                 <option key={x.nome} value={x.nome}>
                   {x.nome}
@@ -834,8 +925,8 @@ function MapaFachada({
         )}
         <label className="campo" style={{ minWidth: 180 }}>
           Fachada
-          <select id="mapa-local" value={local.id} onChange={(e) => (setLocalSel(e.target.value), limpar())}>
-            {locaisItem.map((l) => (
+          <select id="mapa-local" value={local.id} onChange={(e) => trocarVisao(() => setLocalSel(e.target.value))}>
+            {locaisOpc.map((l) => (
               <option key={l.id} value={l.id}>
                 {l.nome}
               </option>
@@ -844,23 +935,42 @@ function MapaFachada({
         </label>
       </div>
 
+      {tamanhos && (
+        <EditorPanos
+          key={local.id}
+          local={local}
+          aoSalvar={(patch) => {
+            atualizarLocal(local.id, patch);
+            setTamanhos(false);
+          }}
+          aoCancelar={() => setTamanhos(false)}
+        />
+      )}
+
       {formato ? (
         <div className="aviso">
-          <b>Editando o formato de “{local.nome}”</b> (vale para todas as etapas). Clique nos panos que <b>não existem</b> (ex.: a coluna só tem 5 pavimentos,
-          ou não tem platibanda) para apagá-los; clique de novo para devolver. O “P” do topo apaga o pano mais alto da coluna. Os panos apagados saem do
-          cálculo. Para mudar o número máximo de pavimentos ou de colunas, use a tabela de locais acima.
+          <b>Editando o formato de “{local.nome}”</b> (vale para todos os serviços). Clique nos panos que <b>não existem</b> (coluna com menos pavimentos, sem
+          platibanda) para apagá-los; clique de novo para devolver. O “P” do topo apaga o pano mais alto da coluna. Os panos apagados saem do cálculo.
         </div>
       ) : (
         <div className="peq" style={{ marginBottom: '.5rem' }}>
           <b>{local.nome}</b>
-          {fase && ` · ${fase}`}: <b>{prontos}</b> prontos e <b>{emExec}</b> em execução de {existentes} panos (
-          {fmtPct(((prontos + emExec * PESO_EXECUCAO) / Math.max(1, existentes)) * 100, 0)}) · pano médio = {fmtNum(porPano)} {item.unidade}.{' '}
-          <b>Etapa inteira: {fmtPct(executadoItem(obra, item.id, hoje))}</b>
+          {!geral && fase && ` · ${fase}`}: {resumo}.{' '}
+          {!geral && item && <b>Etapa inteira: {fmtPct(executadoItem(obra, item.id, hoje))}</b>}
         </div>
       )}
       <div className="legenda" style={{ marginBottom: '.5rem' }}>
-        <span><i style={{ background: 'var(--brand)' }} />Pronto</span>
-        <span><i style={{ background: '#f2b632' }} />Em execução (conta 50%)</span>
+        {geral ? (
+          <>
+            <span><i style={{ background: 'var(--brand)' }} />Todos os serviços prontos</span>
+            <span><i style={{ background: 'color-mix(in srgb, var(--brand) 40%, #fff)' }} />Alguns serviços prontos (mais escuro = mais serviços)</span>
+          </>
+        ) : (
+          <>
+            <span><i style={{ background: 'var(--brand)' }} />Pronto</span>
+            <span><i style={{ background: '#f2b632' }} />Em execução (conta 50%)</span>
+          </>
+        )}
         <span><i style={{ background: '#e8ecf0' }} />A executar</span>
         <span><i style={{ background: '#f47230' }} />Selecionado</span>
         {formato && <span><i style={{ background: 'transparent', border: '1px dashed var(--muted)' }} />Não existe</span>}
@@ -869,7 +979,6 @@ function MapaFachada({
         <div
           className={`mapa ${formato ? 'modo-formato' : ''}`}
           style={{
-            // colunas na proporção da largura de cada coluna de panos
             gridTemplateColumns: `44px ${Array.from({ length: local.prumadas }, (_, k) => `minmax(30px, ${(fracaoPrumada(local, k + 1) * local.prumadas).toFixed(3)}fr)`).join(' ')}`,
           }}
           role="grid"
@@ -894,31 +1003,46 @@ function MapaFachada({
           ))}
           {pavimentosDeCima(local).map((pv) => (
             <div key={pv} style={{ display: 'contents' }}>
-              <div
-                className="mapa-pav peq muted"
+              <button
+                type="button"
+                className="mapa-pav mapa-pav-btn peq muted"
                 style={{ height: alturaLinha(pv) }}
-                title={ehPlatibanda(local, pv) ? `Platibanda (${fmtNum(local.platibanda!)} m)` : local.alturas?.[pv - 1] ? `${fmtNum(local.alturas[pv - 1])} m` : undefined}
+                onClick={() => selecionarPavimento(pv)}
+                title={`Selecionar o pavimento inteiro${ehPlatibanda(local, pv) ? ` (platibanda, ${fmtNum(local.platibanda!)} m)` : local.alturas?.[pv - 1] ? ` (${fmtNum(local.alturas[pv - 1])} m)` : ''}`}
               >
                 {ehPlatibanda(local, pv) ? 'Platib.' : `${pv}º`}
-              </div>
+              </button>
               {Array.from({ length: local.prumadas }, (_, k) => {
                 const ch = chavePano(k + 1, pv);
                 const naoExiste = inexistentes.has(ch);
-                const est = estados.get(ch);
                 const sel = selecao.has(ch);
-                const classe = naoExiste ? 'inexistente' : est?.situacao === 'pronto' ? 'feito' : sel ? 'sel' : est?.situacao === 'execucao' ? 'execucao' : '';
                 const onde = `Coluna ${k + 1}, ${ehPlatibanda(local, pv) ? 'platibanda' : `${pv}º pav.`}`;
+                let classe = '';
+                let estilo: CSSProperties = { height: alturaLinha(pv) };
+                let titulo = onde;
+                if (naoExiste) {
+                  classe = 'inexistente';
+                  titulo = `${onde} — não existe${formato ? ' (clique para devolver)' : ''}`;
+                } else if (sel) classe = 'sel';
+                else if (geral) {
+                  const r = resumoPano(ch);
+                  titulo = `${onde} — ${r.pr} de ${r.n} serviços prontos${r.ex ? `, ${r.ex} em execução` : ''}`;
+                  if (r.pr === r.n) classe = 'feito';
+                  else if (r.pr || r.ex) estilo = { ...estilo, background: `color-mix(in srgb, var(--brand) ${Math.round(15 + ((r.pr + r.ex * PESO_EXECUCAO) / r.n) * 70)}%, #ffffff)` };
+                } else {
+                  const est = estados.get(ch);
+                  if (est) {
+                    classe = est.situacao === 'pronto' ? 'feito' : 'execucao';
+                    titulo = `${onde} — ${est.situacao === 'pronto' ? 'pronto' : 'em execução'} desde ${fmtData(est.data)}`;
+                  }
+                }
                 return (
                   <button
                     key={ch}
                     type="button"
                     className={`pano ${classe}`}
-                    style={{ height: alturaLinha(pv) }}
-                    title={
-                      naoExiste
-                        ? `${onde} — não existe${formato ? ' (clique para devolver)' : ''}`
-                        : `${onde}${est ? ` — ${est.situacao === 'pronto' ? 'pronto' : 'em execução'} desde ${fmtData(est.data)}` : ''}`
-                    }
+                    style={estilo}
+                    title={titulo}
                     aria-pressed={sel}
                     disabled={naoExiste && !formato}
                     onClick={() => alternar(ch)}
@@ -929,21 +1053,57 @@ function MapaFachada({
           ))}
         </div>
       </div>
+
       {!formato && (
         <>
+          <div className="aplicar-servicos">
+            <div className="linha entre">
+              <b className="peq">Aplicar aos serviços ({alvo.size} de {itensDoLocal.length})</b>
+              <div className="linha">
+                <button className="btn sec mini" onClick={() => setAplicar(new Set(itensDoLocal.map((i) => i.id)))}>
+                  Todos
+                </button>
+                <button className="btn sec mini" onClick={() => setAplicar(new Set())}>
+                  Nenhum
+                </button>
+              </div>
+            </div>
+            <div className="lista-servicos">
+              {itensDoLocal.map((i) => (
+                <label key={i.id} className="peq">
+                  <input
+                    type="checkbox"
+                    style={{ width: 'auto' }}
+                    checked={alvo.has(i.id)}
+                    onChange={(e) => {
+                      const n = new Set(alvo);
+                      if (e.target.checked) n.add(i.id);
+                      else n.delete(i.id);
+                      setAplicar(n);
+                    }}
+                  />{' '}
+                  <b>{i.codigo}</b> {i.descricao}
+                </label>
+              ))}
+            </div>
+          </div>
           <div className="linha" style={{ marginTop: '.75rem', alignItems: 'flex-end' }}>
-            <label className="campo" style={{ maxWidth: 170 }}>
-              Data
-              <input id="mapa-data" type="date" value={dataReg} onChange={(e) => setDataReg(e.target.value)} />
+            <label className="campo" style={{ maxWidth: 160 }}>
+              De (opcional)
+              <input id="mapa-de" type="date" value={de} max={ate} onChange={(e) => setDe(e.target.value)} />
             </label>
-            <label className="campo" style={{ maxWidth: 220 }}>
+            <label className="campo" style={{ maxWidth: 160 }}>
+              Até
+              <input id="mapa-data" type="date" value={ate} onChange={(e) => setAte(e.target.value)} />
+            </label>
+            <label className="campo" style={{ maxWidth: 200 }}>
               Equipe (opcional)
               <input id="mapa-equipe" value={equipe} onChange={(e) => setEquipe(e.target.value)} />
             </label>
-            <button className="btn" disabled={!selecao.size} onClick={() => registrar()}>
-              Marcar {selecao.size || ''} como prontos{selecao.size ? ` (${fmtNum(qtdSel)} ${item.unidade})` : ''}
+            <button className="btn" disabled={!selecao.size || !alvo.size} onClick={() => registrar()}>
+              Marcar {selecao.size || ''} pano(s) como prontos
             </button>
-            <button className="btn sec" disabled={!selecao.size} onClick={() => registrar('execucao')}>
+            <button className="btn sec" disabled={!selecao.size || !alvo.size} onClick={() => registrar('execucao')}>
               Marcar em execução
             </button>
             {selecao.size > 0 && (
@@ -954,8 +1114,8 @@ function MapaFachada({
           </div>
           {msg && <div className="sucesso">{msg}</div>}
           <div className="muted peq" style={{ marginTop: '.4rem' }}>
-            Clique nos panos (ou no “P” do topo para a coluna inteira) e marque como <b>prontos</b> ou <b>em execução</b>. Um pano em execução pode depois ser
-            marcado como pronto. Para desfazer, exclua o registro em “Produção registrada”.
+            Selecione panos (ou clique no “P” do topo para a coluna, ou no número do pavimento para a linha inteira), marque os serviços em “Aplicar aos
+            serviços” e clique em <b>prontos</b> ou <b>em execução</b>. Com “De” preenchido, o registro vale para o período (o avanço conta na data final).
           </div>
         </>
       )}

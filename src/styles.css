@@ -230,3 +230,9 @@ ol.passos { margin: .4rem 0 .8rem; padding-left: 1.3rem; display: grid; gap: .45
 .modo-formato .pano.inexistente { border: 1px dashed var(--muted); cursor: pointer; }
 .modo-formato .pano:not(.inexistente) { background: #c9d6e2; }
 .modo-formato .pano:not(.inexistente):hover { outline: 2px solid var(--bad); }
+
+/* Mapa: seleção de pavimento e serviços a aplicar */
+.mapa-pav-btn { background: none; border: none; font: inherit; cursor: pointer; padding: 0 6px 0 0; }
+.mapa-pav-btn:hover { color: var(--brand); text-decoration: underline; }
+.aplicar-servicos { margin-top: .75rem; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: 8px; }
+.lista-servicos { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: .25rem .9rem; margin-top: .4rem; }
