@@ -12,6 +12,8 @@ export default function ImportarMaisControle({ obra, atualizar }: Props) {
   const [erro, setErro] = useState('');
   const [msg, setMsg] = useState('');
   const [ajuda, setAjuda] = useState(false);
+  const [link, setLink] = useState('');
+  const linkValido = /^https:\/\/\S+$/i.test(link.trim());
 
   /** Lê RDOs (de arquivos ou colados) e soma à prévia; o mesmo RDO (nº e data) não entra duas vezes. */
   const adicionar = (conteudos: { nome: string; texto: string }[]) => {
@@ -23,6 +25,7 @@ export default function ImportarMaisControle({ obra, atualizar }: Props) {
         const rdo = lerRdoMaisControle(c.texto);
         if (!rdo.atividades.length && !rdo.data) throw new Error('não reconheci um RDO do Mais Controle. Copie a página inteira do relatório (Ctrl+A e Ctrl+C)');
         const p = previaRdoMaisControle(obra, rdo);
+        if (linkValido) p.dia = { ...p.dia, link: link.trim() };
         // linhas com alerta (ex.: "Finalizada" sem dizer onde) vêm desmarcadas: só entram se o usuário marcar
         novas.push({ ...p, usar: p.linhas.map((l) => !!l.apontamento && !l.alerta), usarDia: !!rdo.data });
       } catch (e) {
@@ -47,6 +50,7 @@ export default function ImportarMaisControle({ obra, atualizar }: Props) {
     }));
     setMsg(`${aps.length} atividade(s) e ${dias.length} dia(s) registrados.`);
     setPrevias([]);
+    setLink('');
   };
 
   const semDados = previas.reduce((s, p) => s + p.linhas.filter((l) => !l.apontamento).length, 0);
@@ -82,6 +86,32 @@ export default function ImportarMaisControle({ obra, atualizar }: Props) {
         />
       </div>
 
+      <div className="linha" style={{ marginTop: '.6rem', alignItems: 'flex-end' }}>
+        <label className="campo" style={{ flex: 1, minWidth: 260 }}>
+          Link do relatório no Mais Controle (opcional)
+          <input
+            id="link-rdo"
+            inputMode="url"
+            placeholder="Cole aqui o link do RDO (https://report.maiscontroleerp.com.br/…)"
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+          />
+        </label>
+        {linkValido ? (
+          <a className="btn sec" href={link.trim()} target="_blank" rel="noopener noreferrer">
+            Abrir o relatório
+          </a>
+        ) : (
+          <span className="btn sec" aria-disabled="true" style={{ opacity: 0.5 }}>
+            Abrir o relatório
+          </span>
+        )}
+      </div>
+      {linkValido && (
+        <div className="muted peq" style={{ marginTop: '.3rem' }}>
+          Na aba que abrir: <b>Ctrl+A</b> e <b>Ctrl+C</b>. Depois volte aqui, clique no quadro abaixo e aperte <b>Ctrl+V</b>. O link fica guardado junto com o dia.
+        </div>
+      )}
       <textarea
         id="colar-rdo"
         className="area-colar"

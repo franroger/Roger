@@ -108,6 +108,8 @@ export interface RegistroDia {
   horasParadas: number;
   motivoParalisacao: string;
   ocorrencias: string;
+  /** Link do relatório original (ex.: página do RDO no Mais Controle). */
+  link?: string;
 }
 
 export const ROTULO_CONDICAO: Record<CondicaoDia, string> = {

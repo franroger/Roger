@@ -1319,6 +1319,11 @@ function DiasRdo({ obra, atualizar }: Props) {
                 <td className="num">{d.horasParadas || '—'}</td>
                 <td className="peq">
                   {d.motivoParalisacao && <b>{d.motivoParalisacao}. </b>}
+                  {d.link && /^https:\/\//i.test(d.link) && (
+                    <a href={d.link} target="_blank" rel="noopener noreferrer" style={{ marginRight: 6 }}>
+                      Abrir RDO original
+                    </a>
+                  )}
                   {d.ocorrencias}
                 </td>
                 <td>
