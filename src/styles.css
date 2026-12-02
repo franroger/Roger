@@ -223,3 +223,10 @@ ol.passos { margin: .4rem 0 .8rem; padding-left: 1.3rem; display: grid; gap: .45
 .grade-medidas input { text-align: right; }
 .resumo-panos { margin-top: .8rem; padding: .5rem .7rem; background: var(--card); border-radius: 6px; }
 .ajuda-colunas { display: grid; gap: .45rem; font-size: .88rem; background: var(--info-soft); border-radius: 8px; padding: .7rem .9rem; margin: .5rem 0 .75rem; }
+
+/* Mapa: estados extras dos panos */
+.pano.execucao { background: #f2b632; }
+.pano.inexistente { background: transparent; cursor: default; }
+.modo-formato .pano.inexistente { border: 1px dashed var(--muted); cursor: pointer; }
+.modo-formato .pano:not(.inexistente) { background: #c9d6e2; }
+.modo-formato .pano:not(.inexistente):hover { outline: 2px solid var(--bad); }

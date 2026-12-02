@@ -44,7 +44,7 @@ describe('produção pelo diário', () => {
       { Data: '05/01/2026', Etapa: '4.2', Local: 'Fachada frente', Prumada: '2', 'Pavimento inicial': 6, 'Pavimento final': 5 },
       { Data: '06/01/2026', Etapa: '4.2', Local: 'Fachada fundos', Quantidade: '45,5' },
     ]);
-    expect(registros.map((r) => r.quantidade)).toEqual([100, 10, 45.5]);
+    expect(registros.map((r) => Math.round(r.quantidade * 100) / 100)).toEqual([100, 10, 45.5]);
     expect(avisos.some((a) => a.includes('já estavam registrados'))).toBe(true);
   });
 
@@ -99,4 +99,36 @@ describe('platibanda', () => {
     expect(interpretarComentario('Bloco A, P5, platibanda', o)).toMatchObject({ prumadas: [5], pavDe: 7, pavAte: 7 });
     expect(interpretarComentario('Bloco A, P5, pav 6 ao 3', o)).toMatchObject({ pavDe: 6, pavAte: 3 });
   });
+});
+
+describe('formato da fachada e panos em execução', () => {
+  it('panos inexistentes saem da conta; em execução vale 50% e pronto substitui', async () => {
+    const { qtdPorPano, apontamentoDeTrecho, percentualPorDiario, panosExistentes } = await import('./producao');
+    const o = obra();
+    // frente: 2 colunas iguais x 6 pavimentos + platibanda; a coluna 2 só tem 5 pavimentos e não tem platibanda
+    o.locais![0] = { ...o.locais![0], prumadas: 2, pavimentos: 6, platibanda: 2, alturas: [3, 3, 3, 3, 3, 3], inexistentes: ['2-6', '2-7'] };
+    const f = o.locais![0];
+    expect(panosExistentes(f)).toBe(12);
+    // área relativa: coluna 1 = 20 m de altura, coluna 2 = 15 m → total 35; pano 3 m de uma coluna = 3/35 da frente (600 m²)
+    expect(qtdPorPano(o, o.itens[0], f, 1, 1)).toBeCloseTo((600 * 3) / 35);
+    expect(qtdPorPano(o, o.itens[0], f, 2, 6)).toBe(0);
+    // coluna 2 inteira em execução, depois o 1º pav pronto
+    const r1 = apontamentoDeTrecho(o, o.itens[0], f, '2026-01-05', [2], 7, 1, { situacao: 'execucao' });
+    expect(r1.apontamento!.panos).toHaveLength(5); // só os que existem
+    o.apontamentos = [r1.apontamento!];
+    const metade = (600 * 15) / 35 / 2; // 5 panos x 3 m = 15/35 da frente, a 50%
+    expect(percentualPorDiario(o, o.itens[0], '2026-01-31')).toBeCloseTo((metade / 1000) * 100);
+    const r2 = apontamentoDeTrecho(o, o.itens[0], f, '2026-01-06', [2], 1, 1);
+    o.apontamentos.push(r2.apontamento!);
+    const esperado = metade - (600 * 3) / 35 / 2 + (600 * 3) / 35; // 1º pav passa de 50% para 100%
+    expect(percentualPorDiario(o, o.itens[0], '2026-01-31')).toBeCloseTo((esperado / 1000) * 100);
+  });
+});
+
+it('comentário "em execução" marca o trecho como em execução', async () => {
+  const { interpretarComentario } = await import('./maiscontrole');
+  const o = obra();
+  o.locais = [{ id: 'a', nome: 'Bloco A', tipo: 'fachada', area: 1000, pavimentos: 6, prumadas: 54 }];
+  expect(interpretarComentario('Bloco A, P12, pav 6 ao 3, em execução', o)).toMatchObject({ prumadas: [12], pavDe: 6, pavAte: 3, situacao: 'execucao' });
+  expect(interpretarComentario('Bloco A, P12, pav 6 ao 3', o).situacao).toBeUndefined();
 });

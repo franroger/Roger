@@ -157,6 +157,8 @@ export interface Interpretacao {
   pavAte?: number;
   quantidade?: number;
   percentual?: number;
+  /** Trecho de panos "em execução" (conta 50%) em vez de pronto. */
+  situacao?: 'execucao';
 }
 
 /**
@@ -191,6 +193,11 @@ export function interpretarComentario(txt: string, obra: Obra, item?: ItemOrcame
     if (f) r.fase = f.nome;
   }
 
+  // "em execução" / "em andamento" / "iniciado" = panos em execução (contam 50%)
+  if (/\bem\s+(?:execucao|andamento)\b|\biniciad[oa]s?\b|\bem\s+curso\b/.test(t)) {
+    r.situacao = 'execucao';
+    t = t.replace(/\bem\s+(?:execucao|andamento)\b|\biniciad[oa]s?\b|\bem\s+curso\b/g, ' ');
+  }
   // "platibanda" = nível acima do último pavimento: "platibanda ao 4", "do 6 à platibanda", "platibanda"
   let platib = false;
   if (r.local && (r.local.platibanda ?? 0) > 0 && /platibanda/.test(t)) {
@@ -311,10 +318,10 @@ export function previaRdoMaisControle(obra: Obra, rdo: RdoMaisControle): PreviaR
     let explicacao = '';
 
     if (it.local && ehFachada(it.local) && it.prumadas.length && it.pavDe) {
-      const r = apontamentoDeTrecho(atual, item, it.local, rdo.data, it.prumadas, it.pavDe, it.pavAte ?? it.pavDe, { fase: it.fase, observacao: at.comentario });
+      const r = apontamentoDeTrecho(atual, item, it.local, rdo.data, it.prumadas, it.pavDe, it.pavAte ?? it.pavDe, { fase: it.fase, observacao: at.comentario, situacao: it.situacao });
       if (r.apontamento) {
         ap = r.apontamento;
-        explicacao = `${onde}: prumada ${it.prumadas.join(', ')}, pav. ${it.pavDe}→${it.pavAte} = ${ap.panos!.length} pano(s) ≈ ${ap.quantidade.toFixed(1)} ${item.unidade}`;
+        explicacao = `${onde}: coluna ${it.prumadas.join(', ')}, pav. ${it.pavDe}→${it.pavAte} = ${ap.panos!.length} pano(s) ${it.situacao ? 'EM EXECUÇÃO (50%)' : 'prontos'} ≈ ${ap.quantidade.toFixed(1)} ${item.unidade}`;
       } else explicacao = r.repetidos ? 'Esses panos já estavam registrados.' : 'Trecho fora da grade cadastrada para essa fachada.';
     } else if (it.quantidade) {
       ap = { ...base, quantidade: it.quantidade };

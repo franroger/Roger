@@ -131,6 +131,8 @@ export interface Local {
   alturas?: number[];
   /** Altura da platibanda acima do último pavimento (m). Vira uma linha a mais no topo do mapa. */
   platibanda?: number;
+  /** Panos que não existem nesta fachada ("coluna-nível"), ex.: coluna com 5 pavimentos numa grade de 6. */
+  inexistentes?: string[];
 }
 
 /** Registro de produção do diário de obra. */
@@ -145,6 +147,8 @@ export interface Apontamento {
   panos?: string[];
   /** Fase da etapa (ex.: "Manta"). Sem fase = vale para a etapa inteira. */
   fase?: string;
+  /** Panos: "execucao" = em execução (conta 50%); sem valor = pronto. */
+  situacao?: 'execucao';
   /** Alternativa à quantidade: % acumulado concluído no local (ou na etapa, sem local). */
   percentual?: number;
   equipe?: string;

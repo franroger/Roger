@@ -375,7 +375,9 @@ export function importarDiario(obra: Obra, linhas: Linha[]): ResultadoImportacao
 
     let novo: Apontamento | null = null;
     if (local && ehFachada(local) && prumadas.length && (pavDe || pavAte)) {
-      const r = apontamentoDeTrecho(atual, item, local, data, prumadas, pavDe || pavAte, pavAte || pavDe, { equipe, observacao, fase });
+      const sit = norm(texto(campo(l, ['situacao', 'status', 'estado'])));
+      const situacao = /execu|andamento|iniciad/.test(sit) ? ('execucao' as const) : undefined;
+      const r = apontamentoDeTrecho(atual, item, local, data, prumadas, pavDe || pavAte, pavAte || pavDe, { equipe, observacao, fase, situacao });
       if (r.repetidos) avisos.push(`Linha ${linhaExcel(l, k)}: ${r.repetidos} pano(s) já estavam registrados e não foram contados de novo.`);
       novo = r.apontamento;
     } else if (qtd > 0) {

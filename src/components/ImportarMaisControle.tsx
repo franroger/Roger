@@ -80,7 +80,7 @@ export default function ImportarMaisControle({ obra, atualizar }: Props) {
           <b>No campo “Comentário” de cada atividade</b>, escrever <b>onde</b> e <b>quanto</b>, com o local escrito como está cadastrado na obra:
           <ul style={{ margin: '.4rem 0 0', paddingLeft: '1.2rem' }}>
             <li>
-              Fachada: <code>Fachada frente, P3, pav 12 ao 8</code> · <code>Lateral esquerda, balancim 2-3, do 10 ao 6</code> · com platibanda: <code>Bloco A, P12, platibanda ao 4</code>
+              Fachada: <code>Fachada frente, P3, pav 12 ao 8</code> · <code>Lateral esquerda, balancim 2-3, do 10 ao 6</code> · com platibanda: <code>Bloco A, P12, platibanda ao 4</code> · ainda não terminado: <code>Bloco A, P12, pav 6 ao 3, em execução</code>
             </li>
             <li>
               Medindo a quantidade: <code>Cobertura 45 m²</code> · <code>Junta fachada fundos 18 m</code> · <code>Vigas pavimento superior 120 kg</code>

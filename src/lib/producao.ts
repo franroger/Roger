@@ -34,14 +34,40 @@ export function quantidadePorLocal(obra: Obra, item: ItemOrcamento): Map<string,
   return mapa;
 }
 
+/** Peso de um pano em "em execução" em relação a pronto. */
+export const PESO_EXECUCAO = 0.5;
+
+/** O pano existe nesta fachada (dentro da grade e não marcado como inexistente)? */
+export function panoExiste(local: Local, prumada: number, nivel: number): boolean {
+  if (prumada < 1 || prumada > Math.max(1, local.prumadas) || nivel < 1 || nivel > niveis(local)) return false;
+  return !(local.inexistentes ?? []).includes(chavePano(prumada, nivel));
+}
+
+/** Soma dos pesos (largura × altura relativas) dos panos que existem. */
+function somaPesosExistentes(local: Local): number {
+  let s = 0;
+  for (let p = 1; p <= Math.max(1, local.prumadas); p++)
+    for (let v = 1; v <= niveis(local); v++) if (panoExiste(local, p, v)) s += fracaoPrumada(local, p) * fracaoPavimento(local, v);
+  return s;
+}
+
+/** Número de panos que existem na fachada. */
+export function panosExistentes(local: Local): number {
+  let n = 0;
+  for (let p = 1; p <= Math.max(1, local.prumadas); p++) for (let v = 1; v <= niveis(local); v++) if (panoExiste(local, p, v)) n++;
+  return n;
+}
+
 /**
- * Quantidade de um pano. Com larguras por prumada, o pano de um balancim de 6,20 m
- * vale proporcionalmente mais que o de um de 2,20 m; sem larguras, todos são iguais.
- * Sem `prumada`, devolve o valor médio.
+ * Quantidade de um pano: a quantidade da etapa no local, repartida pela área de cada pano
+ * (largura da coluna × altura do nível) entre os panos que existem. Sem coluna/nível, o valor médio.
  */
 export function qtdPorPano(obra: Obra, item: ItemOrcamento, local: Local, prumada?: number, pavimento?: number): number {
   const q = quantidadePorLocal(obra, item).get(local.id) ?? 0;
-  return q * fracaoPrumada(local, prumada) * fracaoPavimento(local, pavimento);
+  if (!prumada || !pavimento) return q / Math.max(1, panosExistentes(local));
+  if (!panoExiste(local, prumada, pavimento)) return 0;
+  const soma = somaPesosExistentes(local);
+  return soma > 0 ? (q * fracaoPrumada(local, prumada) * fracaoPavimento(local, pavimento)) / soma : 0;
 }
 
 /** Parte da largura do local que cabe a uma prumada (larguras informadas ou todas iguais). */
@@ -96,31 +122,44 @@ export function quantidadeDoApontamento(obra: Obra, a: Apontamento): number {
   if (a.panos?.length && a.localId) {
     const local = (obra.locais ?? []).find((l) => l.id === a.localId);
     const item = obra.itens.find((i) => i.id === a.itemId);
-    if (local && item) return qtdDosPanos(obra, item, local, a.panos);
+    if (local && item) return qtdDosPanos(obra, item, local, a.panos) * (a.situacao === 'execucao' ? PESO_EXECUCAO : 1);
   }
   return a.quantidade;
 }
 
-/** Medidas do local pelos panos: largura total × altura total (m²), quando informadas. */
+/** Área dos panos que existem (largura × altura de cada um), quando larguras e alturas foram informadas. */
 export function areaPelosPanos(local: Local): number | null {
   const L = local.larguras?.slice(0, local.prumadas) ?? [];
-  const A = local.alturas?.slice(0, local.pavimentos) ?? [];
-  if (L.length < local.prumadas || A.length < local.pavimentos) return null;
-  const l = L.reduce((s, x) => s + (x || 0), 0);
-  const h = A.reduce((s, x) => s + (x || 0), 0) + (local.platibanda ?? 0);
-  return l > 0 && h > 0 ? l * h : null;
+  const A = [...(local.alturas?.slice(0, local.pavimentos) ?? []), ...((local.platibanda ?? 0) > 0 ? [local.platibanda!] : [])];
+  if (L.length < local.prumadas || A.length < niveis(local) || L.some((x) => !(x > 0)) || A.some((x) => !(x > 0))) return null;
+  let s = 0;
+  for (let p = 1; p <= local.prumadas; p++) for (let v = 1; v <= niveis(local); v++) if (panoExiste(local, p, v)) s += L[p - 1] * A[v - 1];
+  return s;
 }
 
 export const chavePano = (prumada: number, pavimento: number) => `${prumada}-${pavimento}`;
 
-/** Panos já executados de uma etapa num local, com a data em que foram registrados. */
-export function panosExecutados(obra: Obra, itemId: string, localId: string, ate?: string, fase?: string): Map<string, string> {
-  const mapa = new Map<string, string>();
+export type EstadoPano = { situacao: 'pronto' | 'execucao'; data: string };
+
+/** Situação de cada pano registrado (pronto vale mais que em execução; data = primeiro registro dessa situação). */
+export function estadoPanos(obra: Obra, itemId: string, localId: string, ate?: string, fase?: string): Map<string, EstadoPano> {
+  const mapa = new Map<string, EstadoPano>();
   for (const a of obra.apontamentos ?? []) {
     if (a.itemId !== itemId || a.localId !== localId || !a.panos || (ate && a.data > ate)) continue;
     if (fase !== undefined && a.fase && !mesmaFase(a.fase, fase)) continue;
-    for (const p of a.panos) if (!mapa.has(p) || a.data < mapa.get(p)!) mapa.set(p, a.data);
+    const sit: EstadoPano['situacao'] = a.situacao === 'execucao' ? 'execucao' : 'pronto';
+    for (const p of a.panos) {
+      const atual = mapa.get(p);
+      if (!atual || (atual.situacao === 'execucao' && sit === 'pronto') || (atual.situacao === sit && a.data < atual.data)) mapa.set(p, { situacao: sit, data: a.data });
+    }
   }
+  return mapa;
+}
+
+/** Panos prontos de uma etapa num local, com a data em que ficaram prontos. */
+export function panosExecutados(obra: Obra, itemId: string, localId: string, ate?: string, fase?: string): Map<string, string> {
+  const mapa = new Map<string, string>();
+  for (const [k, e] of estadoPanos(obra, itemId, localId, ate, fase)) if (e.situacao === 'pronto') mapa.set(k, e.data);
   return mapa;
 }
 
@@ -136,9 +175,17 @@ function executadoFaseLocal(obra: Obra, item: ItemOrcamento, fase: string, local
     if (a.itemId !== item.id || a.data > data) continue;
     if ((a.localId ?? undefined) !== localId) continue;
     if (a.fase && !mesmaFase(a.fase, fase)) continue;
+    if (a.panos?.length) continue; // panos são contados abaixo, cada pano uma vez só
     if (a.percentual != null) {
       if (!ultimo || a.data >= ultimo.data) ultimo = a;
-    } else soma += quantidadeDoApontamento(obra, a);
+    } else soma += a.quantidade;
+  }
+  const local = localId ? (obra.locais ?? []).find((l) => l.id === localId) : undefined;
+  if (local) {
+    for (const [k, e] of estadoPanos(obra, item.id, local.id, data, fase)) {
+      const [p, v] = k.split('-').map(Number);
+      soma += qtdPorPano(obra, item, local, p, v) * (e.situacao === 'execucao' ? PESO_EXECUCAO : 1);
+    }
   }
   const porPct = ultimo ? (qtdRef * Math.min(100, Math.max(0, ultimo.percentual!))) / 100 : 0;
   return Math.min(qtdRef, Math.max(soma, porPct));
@@ -194,9 +241,11 @@ export function apontamentoDeTrecho(
   prumadas: number[],
   pavDe: number,
   pavAte: number,
-  extra: { equipe?: string; observacao?: string; fase?: string } = {},
+  extra: { equipe?: string; observacao?: string; fase?: string; situacao?: 'execucao' } = {},
 ): { apontamento: Apontamento | null; repetidos: number } {
-  const feitos = panosExecutados(obra, item.id, local.id, undefined, extra.fase ?? '');
+  // pula panos já prontos; em execução também pula os que já estão em execução
+  const estados = estadoPanos(obra, item.id, local.id, undefined, extra.fase ?? '');
+  const feitos = new Set([...estados].filter(([, e]) => e.situacao === 'pronto' || extra.situacao === 'execucao').map(([k]) => k));
   const [a, b] = pavDe <= pavAte ? [pavDe, pavAte] : [pavAte, pavDe];
   const panos: string[] = [];
   let repetidos = 0;
@@ -204,6 +253,7 @@ export function apontamentoDeTrecho(
     if (pr < 1 || pr > local.prumadas) continue;
     for (let pv = Math.max(1, a); pv <= Math.min(niveis(local), b); pv++) {
       const k = chavePano(pr, pv);
+      if (!panoExiste(local, pr, pv)) continue;
       if (feitos.has(k)) repetidos++;
       else panos.push(k);
     }
@@ -215,7 +265,7 @@ export function apontamentoDeTrecho(
       data,
       itemId: item.id,
       localId: local.id,
-      quantidade: qtdDosPanos(obra, item, local, panos),
+      quantidade: qtdDosPanos(obra, item, local, panos) * (extra.situacao === 'execucao' ? PESO_EXECUCAO : 1),
       panos,
       ...extra,
     },
