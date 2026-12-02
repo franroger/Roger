@@ -236,3 +236,6 @@ ol.passos { margin: .4rem 0 .8rem; padding-left: 1.3rem; display: grid; gap: .45
 .mapa-pav-btn:hover { color: var(--brand); text-decoration: underline; }
 .aplicar-servicos { margin-top: .75rem; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: 8px; }
 .lista-servicos { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: .25rem .9rem; margin-top: .4rem; }
+
+.area-colar { margin-top: .6rem; width: 100%; resize: none; border: 2px dashed var(--brand); border-radius: 8px; padding: .8rem; background: var(--brand-soft); color: var(--ink); text-align: center; font-size: .95rem; cursor: text; }
+.area-colar:focus { outline: 2px solid var(--brand); }

@@ -20,6 +20,7 @@ import {
   niveis,
   ehPlatibanda,
   vaiNoMapa,
+  ehAdministracao,
   estadoPanos,
   panoExiste,
   panosExistentes,
@@ -74,42 +75,90 @@ export default function DiarioObra({ obra, atualizar }: Props) {
   const [itemQuadro, setItemQuadro] = useState('');
   const itemQ = obra.itens.find((i) => i.id === itemQuadro) ?? obra.itens.find((i) => (i.locais ?? []).length || (i.fases ?? []).length) ?? obra.itens[0];
 
-  // ---------- Formulário de lançamento ----------
-  const vazioF = { data: hoje, itemId: '', localId: '', fase: '', prumada: '', pavDe: '', pavAte: '', quantidade: '', percentual: '', equipe: '', obs: '' };
+  // ---------- Formulário de lançamento (várias etapas no mesmo registro) ----------
+  const vazioF = { de: '', ate: hoje, localId: '', prumada: '', pavDe: '', pavAte: '', execucao: false, equipe: '', obs: '' };
   const [f, setF] = useState(vazioF);
+  const [etapasF, setEtapasF] = useState<string[]>([]); // ids das etapas marcadas, na ordem
+  const [porEtapa, setPorEtapa] = useState<Record<string, { fase: string; quantidade: string; percentual: string }>>({});
   const [msgF, setMsgF] = useState('');
-  const itemF = obra.itens.find((i) => i.id === f.itemId);
   const localF = locais.find((l) => l.id === f.localId);
-  const fasesF = itemF ? fasesDoItem(itemF).filter((x) => x.nome) : [];
+  /** Etapas que podem ser lançadas no local escolhido (todas, se nenhum local). */
+  const etapasDoLocal = localF ? obra.itens.filter((i) => (i.locais ?? []).includes(localF.id)) : obra.itens;
+  const campoEtapa = (id: string) => porEtapa[id] ?? { fase: '', quantidade: '', percentual: '' };
+  const mudarEtapa = (id: string, patch: Partial<{ fase: string; quantidade: string; percentual: string }>) =>
+    setPorEtapa((x) => ({ ...x, [id]: { ...campoEtapa(id), ...patch } }));
+  const alternarEtapa = (id: string, marcar: boolean) => setEtapasF((l) => (marcar ? (l.includes(id) ? l : [...l, id]) : l.filter((x) => x !== id)));
 
   const lancar = () => {
-    if (!itemF) return setMsgF('Escolha a etapa.');
-    if (fasesF.length && !f.fase) return setMsgF('Escolha a fase do serviço.');
-    const extra = { equipe: f.equipe || undefined, observacao: f.obs || undefined, fase: f.fase || undefined };
-    const rotulo = `${itemF.codigo}${f.fase ? ` · ${f.fase}` : ''}${localF ? ` · ${localF.nome}` : ''}`;
-    if (localF && ehFachada(localF) && f.prumada && (f.pavDe || f.pavAte)) {
-      const r = apontamentoDeTrecho(obra, itemF, localF, f.data, lerPrumadas(f.prumada), Number(f.pavDe || f.pavAte), Number(f.pavAte || f.pavDe), extra);
-      if (!r.apontamento) return setMsgF(r.repetidos ? 'Esses panos já estavam registrados.' : 'Trecho inválido para este local.');
-      addApontamentos([r.apontamento]);
-      setMsgF(`Registrado (${rotulo}): ${r.apontamento.panos!.length} pano(s) = ${fmtNum(r.apontamento.quantidade)} ${itemF.unidade}${r.repetidos ? ` (${r.repetidos} já existiam)` : ''}.`);
-    } else if (f.quantidade.trim()) {
-      const q = paraNumero(f.quantidade);
-      if (q <= 0) return setMsgF('Quantidade inválida.');
-      addApontamentos([{ id: uid(), data: f.data, itemId: itemF.id, localId: localF?.id, quantidade: q, ...extra }]);
-      setMsgF(`Registrado (${rotulo}): ${fmtNum(q)} ${itemF.unidade}.`);
-    } else if (f.percentual.trim()) {
-      const p = Math.min(100, Math.max(0, paraNumero(f.percentual)));
-      addApontamentos([{ id: uid(), data: f.data, itemId: itemF.id, localId: localF?.id, quantidade: 0, percentual: p, ...extra }]);
-      setMsgF(`Registrado (${rotulo}): ${fmtPct(p, 0)} concluído.`);
-    } else {
-      return setMsgF('Informe a quantidade feita no dia, o % concluído ou (em fachada) o trecho.');
+    const itensSel = etapasF.map((id) => obra.itens.find((i) => i.id === id)).filter((i): i is ItemOrcamento => !!i);
+    if (!itensSel.length) return setMsgF('Marque pelo menos uma etapa.');
+    if (f.de && f.de > f.ate) return setMsgF('O início do período não pode ser depois do fim.');
+    const temTrecho = !!(localF && ehFachada(localF) && f.prumada && (f.pavDe || f.pavAte));
+    const novos: Apontamento[] = [];
+    const feitos: string[] = [];
+    const problemas: string[] = [];
+    let atual: Obra = obra;
+    for (const it of itensSel) {
+      const c = campoEtapa(it.id);
+      const fasesIt = fasesDoItem(it).filter((x) => x.nome);
+      const base = {
+        data: f.ate,
+        dataInicio: f.de && f.de < f.ate ? f.de : undefined,
+        equipe: f.equipe || undefined,
+        observacao: f.obs || undefined,
+        fase: c.fase || undefined,
+      };
+      if (fasesIt.length && !c.fase && (c.quantidade.trim() || c.percentual.trim())) {
+        problemas.push(`${it.codigo}: escolha a fase`);
+        continue;
+      }
+      if (c.quantidade.trim()) {
+        const q = paraNumero(c.quantidade);
+        if (!(q > 0)) {
+          problemas.push(`${it.codigo}: quantidade inválida`);
+          continue;
+        }
+        novos.push({ id: uid(), itemId: it.id, localId: localF?.id, quantidade: q, ...base });
+        feitos.push(`${it.codigo}: ${fmtNum(q)} ${it.unidade}`);
+      } else if (c.percentual.trim()) {
+        const pct = Math.min(100, Math.max(0, paraNumero(c.percentual)));
+        novos.push({ id: uid(), itemId: it.id, localId: localF?.id, quantidade: 0, percentual: pct, ...base });
+        feitos.push(`${it.codigo}: ${fmtPct(pct, 0)}`);
+      } else if (temTrecho) {
+        const r = apontamentoDeTrecho(atual, it, localF!, f.ate, lerPrumadas(f.prumada), Number(f.pavDe || f.pavAte), Number(f.pavAte || f.pavDe), {
+          ...base,
+          situacao: f.execucao ? 'execucao' : undefined,
+        });
+        if (!r.apontamento) {
+          problemas.push(`${it.codigo}: ${r.repetidos ? 'panos já registrados' : 'trecho fora da fachada'}`);
+          continue;
+        }
+        const ap = { ...r.apontamento, dataInicio: base.dataInicio };
+        novos.push(ap);
+        atual = { ...atual, apontamentos: [...(atual.apontamentos ?? []), ap] };
+        feitos.push(`${it.codigo}: ${ap.panos!.length} pano(s)${f.execucao ? ' em execução' : ''}`);
+      } else {
+        problemas.push(`${it.codigo}: sem quantidade, % ou trecho`);
+      }
     }
-    setF((x) => ({ ...x, prumada: '', pavDe: '', pavAte: '', quantidade: '', percentual: '', obs: '' }));
+    if (novos.length) addApontamentos(novos);
+    const periodo = f.de && f.de < f.ate ? `de ${fmtData(f.de)} a ${fmtData(f.ate)}` : `em ${fmtData(f.ate)}`;
+    setMsgF(
+      [novos.length ? `Registrado ${periodo}${localF ? ` (${localF.nome})` : ''}: ${feitos.join(' · ')}.` : '', problemas.length ? `Não registrado: ${problemas.join('; ')}.` : '']
+        .filter(Boolean)
+        .join(' '),
+    );
+    if (novos.length) {
+      setPorEtapa({});
+      setF((x) => ({ ...x, prumada: '', pavDe: '', pavAte: '', obs: '' }));
+    }
   };
 
   /** Clique numa célula do quadro: prepara o formulário para aquele local e fase. */
   const prepararLancamento = (item: ItemOrcamento, localId: string | undefined, fase: string) => {
-    setF((x) => ({ ...x, itemId: item.id, localId: localId ?? '', fase, prumada: '', pavDe: '', pavAte: '', quantidade: '', percentual: '' }));
+    setF((x) => ({ ...x, localId: localId ?? '', prumada: '', pavDe: '', pavAte: '' }));
+    setEtapasF([item.id]);
+    setPorEtapa({ [item.id]: { fase, quantidade: '', percentual: '' } });
     setMsgF('');
     document.getElementById('form-producao')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -392,23 +441,26 @@ export default function DiarioObra({ obra, atualizar }: Props) {
       <div className="card" id="form-producao">
         <div className="linha entre">
           <div>
-            <h2>Lançar produção do dia</h2>
-            <div className="muted peq">Informe UMA das três: quantidade feita hoje, % concluído acumulado, ou trecho da fachada.</div>
+            <h2>Lançar produção</h2>
+            <div className="muted peq">
+              Escolha o período e o local, marque as etapas feitas e informe, para cada uma, a quantidade ou o % concluído — ou, em fachada, o trecho
+              (colunas e pavimentos), que vale para todas as etapas marcadas.
+            </div>
           </div>
           <div className="linha">
             <button
-              className="btn sec"
+              className="btn sec mini"
               onClick={async () => {
                 const e = await baixarRdoDaObra(obra);
                 if (e) setMsgF(e);
               }}
-              title="Planilha do RDO com as etapas, locais e fases desta obra"
+              title="Planilha Excel de RDO em branco, já com as etapas e locais desta obra, para a equipe preencher (alternativa ao Mais Controle)"
             >
-              Baixar RDO desta obra
+              Baixar planilha de RDO (Excel)
             </button>
             <Importador
               tipo="diario"
-              rotulo="Importar RDO / diário"
+              rotulo="Importar planilha de RDO preenchida"
               aoImportarArquivo={async (arquivo) => {
                 const { producao, dias } = await lerRdo(arquivo);
                 const p = importarDiario(obra, producao);
@@ -426,27 +478,30 @@ export default function DiarioObra({ obra, atualizar }: Props) {
             />
           </div>
         </div>
+
         <div className="form" style={{ marginTop: '.75rem' }}>
           <label className="campo">
-            Data
-            <input id="d-data" type="date" value={f.data} onChange={(e) => setF((x) => ({ ...x, data: e.target.value }))} />
+            De (opcional)
+            <input id="d-de" type="date" value={f.de} max={f.ate} onChange={(e) => setF((x) => ({ ...x, de: e.target.value }))} />
           </label>
-          <label className="campo" style={{ gridColumn: 'span 2' }}>
-            Etapa
-            <select id="d-etapa" value={f.itemId} onChange={(e) => setF((x) => ({ ...x, itemId: e.target.value, localId: '', fase: '' }))}>
-              <option value="">— escolha —</option>
-              {obra.itens.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.codigo} {i.descricao}
-                </option>
-              ))}
-            </select>
+          <label className="campo">
+            Até
+            <input id="d-data" type="date" value={f.ate} onChange={(e) => setF((x) => ({ ...x, ate: e.target.value }))} />
           </label>
           <label className="campo">
             Local
-            <select id="d-local" value={f.localId} onChange={(e) => setF((x) => ({ ...x, localId: e.target.value }))}>
+            <select
+              id="d-local"
+              value={f.localId}
+              onChange={(e) => {
+                const id = e.target.value;
+                setF((x) => ({ ...x, localId: id }));
+                // ao trocar de local, mantém só as etapas que existem nele
+                setEtapasF((l) => (id ? l.filter((eid) => (obra.itens.find((i) => i.id === eid)?.locais ?? []).includes(id)) : l));
+              }}
+            >
               <option value="">— etapa inteira —</option>
-              {(itemF && (itemF.locais ?? []).length ? locaisDoItem(obra, itemF) : locais).map((l) => (
+              {locais.map((l) => (
                 <option key={l.id} value={l.id}>
                   {l.nome}
                 </option>
@@ -454,49 +509,122 @@ export default function DiarioObra({ obra, atualizar }: Props) {
             </select>
           </label>
           <label className="campo">
-            Fase
-            <select id="d-fase" value={f.fase} onChange={(e) => setF((x) => ({ ...x, fase: e.target.value }))} disabled={!fasesF.length}>
-              <option value="">{fasesF.length ? '— escolha —' : 'Serviço único'}</option>
-              {fasesF.map((x) => (
-                <option key={x.nome} value={x.nome}>
-                  {x.nome}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="campo">
-            Quantidade feita hoje {itemF ? `(${itemF.unidade})` : ''}
-            <input id="d-qtd" inputMode="decimal" value={f.quantidade} onChange={(e) => setF((x) => ({ ...x, quantidade: e.target.value }))} />
-          </label>
-          <label className="campo">
-            ou % concluído (acumulado)
-            <input id="d-pct" inputMode="decimal" placeholder="Ex.: 60" value={f.percentual} onChange={(e) => setF((x) => ({ ...x, percentual: e.target.value }))} />
-          </label>
-          {localF && ehFachada(localF) && (
-            <>
-              <label className="campo">
-                ou Prumada(s)
-                <input id="d-prumada" placeholder="Ex.: 3 ou 1-4" value={f.prumada} onChange={(e) => setF((x) => ({ ...x, prumada: e.target.value }))} />
-              </label>
-              <label className="campo">
-                Do pavimento
-                <input id="d-pavde" inputMode="numeric" placeholder="Ex.: 12" value={f.pavDe} onChange={(e) => setF((x) => ({ ...x, pavDe: e.target.value }))} />
-              </label>
-              <label className="campo">
-                Até o pavimento
-                <input id="d-pavate" inputMode="numeric" placeholder="Ex.: 8" value={f.pavAte} onChange={(e) => setF((x) => ({ ...x, pavAte: e.target.value }))} />
-              </label>
-            </>
-          )}
-          <label className="campo">
             Equipe
             <input id="d-equipe" value={f.equipe} onChange={(e) => setF((x) => ({ ...x, equipe: e.target.value }))} />
           </label>
-          <label className="campo largo">
-            Observação
-            <input id="d-obs" value={f.obs} placeholder="Ex.: teste de estanqueidade iniciado (72 h), faltou material…" onChange={(e) => setF((x) => ({ ...x, obs: e.target.value }))} />
-          </label>
         </div>
+
+        <div className="aplicar-servicos">
+          <div className="linha entre">
+            <b className="peq">
+              Etapas executadas ({etapasF.length} marcada{etapasF.length === 1 ? '' : 's'})
+            </b>
+            <div className="linha">
+              <button className="btn sec mini" onClick={() => setEtapasF(etapasDoLocal.filter((i) => !ehAdministracao(i)).map((i) => i.id))}>
+                Todas de execução
+              </button>
+              <button className="btn sec mini" onClick={() => setEtapasF([])}>
+                Nenhuma
+              </button>
+            </div>
+          </div>
+          <div className="lista-servicos">
+            {etapasDoLocal.map((i) => (
+              <label key={i.id} className="peq">
+                <input type="checkbox" style={{ width: 'auto' }} checked={etapasF.includes(i.id)} onChange={(e) => alternarEtapa(i.id, e.target.checked)} />{' '}
+                <b>{i.codigo}</b> {i.descricao}
+              </label>
+            ))}
+          </div>
+        </div>
+
+        {etapasF.length > 0 && (
+          <div className="tabela-wrap" style={{ marginTop: '.6rem' }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Etapa</th>
+                  <th>Fase</th>
+                  <th className="num">Quantidade feita no período</th>
+                  <th className="num">ou % concluído (acumulado)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {etapasF.map((id) => {
+                  const it = obra.itens.find((x) => x.id === id);
+                  if (!it) return null;
+                  const c = campoEtapa(id);
+                  const fasesIt = fasesDoItem(it).filter((x) => x.nome);
+                  return (
+                    <tr key={id}>
+                      <td>
+                        <b>{it.codigo}</b> {it.descricao}
+                      </td>
+                      <td>
+                        <select value={c.fase} onChange={(e) => mudarEtapa(id, { fase: e.target.value })} disabled={!fasesIt.length} aria-label={`Fase de ${it.codigo}`}>
+                          <option value="">{fasesIt.length ? '— serviço inteiro —' : 'Serviço único'}</option>
+                          {fasesIt.map((x) => (
+                            <option key={x.nome} value={x.nome}>
+                              {x.nome}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="num">
+                        <input
+                          inputMode="decimal"
+                          style={{ width: 110, textAlign: 'right' }}
+                          placeholder={it.unidade}
+                          value={c.quantidade}
+                          onChange={(e) => mudarEtapa(id, { quantidade: e.target.value })}
+                          aria-label={`Quantidade de ${it.codigo}`}
+                        />
+                      </td>
+                      <td className="num">
+                        <input
+                          inputMode="decimal"
+                          style={{ width: 90, textAlign: 'right' }}
+                          placeholder="%"
+                          value={c.percentual}
+                          onChange={(e) => mudarEtapa(id, { percentual: e.target.value })}
+                          aria-label={`% concluído de ${it.codigo}`}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {localF && ehFachada(localF) && (
+          <div className="form" style={{ marginTop: '.6rem' }}>
+            <label className="campo">
+              Trecho: coluna(s)
+              <input id="d-prumada" placeholder="Ex.: 3 ou 1-4" value={f.prumada} onChange={(e) => setF((x) => ({ ...x, prumada: e.target.value }))} />
+            </label>
+            <label className="campo">
+              Do pavimento
+              <input id="d-pavde" inputMode="numeric" placeholder="Ex.: 6" value={f.pavDe} onChange={(e) => setF((x) => ({ ...x, pavDe: e.target.value }))} />
+            </label>
+            <label className="campo">
+              Até o pavimento
+              <input id="d-pavate" inputMode="numeric" placeholder="Ex.: 3" value={f.pavAte} onChange={(e) => setF((x) => ({ ...x, pavAte: e.target.value }))} />
+            </label>
+            <label className="campo" style={{ justifyContent: 'flex-end' }}>
+              <span>
+                <input type="checkbox" style={{ width: 'auto' }} checked={f.execucao} onChange={(e) => setF((x) => ({ ...x, execucao: e.target.checked }))} /> Em execução
+                (ainda não pronto)
+              </span>
+            </label>
+          </div>
+        )}
+
+        <label className="campo largo" style={{ marginTop: '.6rem' }}>
+          Observação
+          <input id="d-obs" value={f.obs} placeholder="Ex.: teste de estanqueidade iniciado (72 h), faltou material…" onChange={(e) => setF((x) => ({ ...x, obs: e.target.value }))} />
+        </label>
         <div className="linha" style={{ marginTop: '.75rem' }}>
           <button className="btn" onClick={lancar}>
             Registrar produção

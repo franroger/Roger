@@ -13,23 +13,29 @@ export default function ImportarMaisControle({ obra, atualizar }: Props) {
   const [msg, setMsg] = useState('');
   const [ajuda, setAjuda] = useState(false);
 
-  const ler = async (arquivos: FileList) => {
+  /** Lê RDOs (de arquivos ou colados) e soma à prévia; o mesmo RDO (nº e data) não entra duas vezes. */
+  const adicionar = (conteudos: { nome: string; texto: string }[]) => {
     setErro('');
     setMsg('');
     const novas: typeof previas = [];
-    for (const f of Array.from(arquivos)) {
+    for (const c of conteudos) {
       try {
-        const rdo = lerRdoMaisControle(await f.text());
-        if (!rdo.atividades.length && !rdo.data) throw new Error('não parece um RDO do Mais Controle');
+        const rdo = lerRdoMaisControle(c.texto);
+        if (!rdo.atividades.length && !rdo.data) throw new Error('não reconheci um RDO do Mais Controle. Copie a página inteira do relatório (Ctrl+A e Ctrl+C)');
         const p = previaRdoMaisControle(obra, rdo);
-        novas.push({ ...p, usar: p.linhas.map((l) => !!l.apontamento), usarDia: !!rdo.data });
+        // linhas com alerta (ex.: "Finalizada" sem dizer onde) vêm desmarcadas: só entram se o usuário marcar
+        novas.push({ ...p, usar: p.linhas.map((l) => !!l.apontamento && !l.alerta), usarDia: !!rdo.data });
       } catch (e) {
-        setErro((x) => `${x}${f.name}: ${(e as Error).message}. `);
+        setErro((x) => `${x}${c.nome}: ${(e as Error).message}. `);
       }
     }
-    novas.sort((a, b) => (a.rdo.data < b.rdo.data ? -1 : 1));
-    setPrevias(novas);
+    setPrevias((atuais) =>
+      [...atuais.filter((a) => !novas.some((n) => n.rdo.numero === a.rdo.numero && n.rdo.data === a.rdo.data)), ...novas].sort((a, b) =>
+        a.rdo.data < b.rdo.data ? -1 : 1,
+      ),
+    );
   };
+  const ler = async (arquivos: FileList) => adicionar(await Promise.all(Array.from(arquivos).map(async (f) => ({ nome: f.name, texto: await f.text() }))));
 
   const aplicar = () => {
     const aps = previas.flatMap((p) => p.linhas.filter((l, k) => p.usar[k] && l.apontamento).map((l) => l.apontamento!));
@@ -51,12 +57,13 @@ export default function ImportarMaisControle({ obra, atualizar }: Props) {
         <div>
           <h2>Importar RDO do Mais Controle</h2>
           <div className="muted peq">
-            No Mais Controle, abra o relatório e salve a página (Ctrl+S → “Página da Web, arquivo único” .mht, ou .html). Pode escolher vários RDOs de uma vez.
+            Jeito mais fácil: abra o relatório no Mais Controle, aperte <b>Ctrl+A</b> e <b>Ctrl+C</b>, clique no quadro abaixo e aperte <b>Ctrl+V</b>. Pode colar
+            vários RDOs, um depois do outro, antes de registrar.
           </div>
         </div>
         <div className="linha">
-          <button className="btn" onClick={() => ref.current?.click()}>
-            Escolher RDOs (.mht)
+          <button className="btn sec" onClick={() => ref.current?.click()} title="Para quem salvou o relatório como arquivo (.mht ou .html)">
+            Escolher arquivos salvos
           </button>
           <button className="btn sec mini" onClick={() => setAjuda((x) => !x)}>
             Como o encarregado deve preencher
@@ -74,6 +81,23 @@ export default function ImportarMaisControle({ obra, atualizar }: Props) {
           }}
         />
       </div>
+
+      <textarea
+        id="colar-rdo"
+        className="area-colar"
+        rows={2}
+        value=""
+        placeholder="Clique aqui e aperte Ctrl+V para colar o RDO copiado do Mais Controle"
+        onChange={() => undefined}
+        onPaste={(e) => {
+          e.preventDefault();
+          const html = e.clipboardData.getData('text/html');
+          const texto = html || e.clipboardData.getData('text/plain');
+          if (!texto.trim()) return setErro('A área de transferência está vazia. Copie o relatório no Mais Controle (Ctrl+A e Ctrl+C) e cole de novo.');
+          adicionar([{ nome: 'RDO colado', texto }]);
+        }}
+        aria-label="Colar RDO do Mais Controle"
+      />
 
       {ajuda && (
         <div className="aviso" style={{ marginTop: '.6rem' }}>

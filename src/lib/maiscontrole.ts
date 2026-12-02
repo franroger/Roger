@@ -73,7 +73,7 @@ export function lerRdoMaisControle(conteudo: string): RdoMaisControle {
   const texto = semTags(html.replace(/<\/(p|div|td|tr|li|h\d|header|section)>/gi, '\n'));
   const pegar = (re: RegExp) => texto.match(re)?.[1]?.trim() ?? '';
 
-  const numero = pegar(/Relat[óo]rio N[ºo°]\s*(\d+)/i) || pegar(/RDO\s*-\s*(\d+)/i);
+  const numero = pegar(/Relat[óo]rio N[ºo°]\s*(\d+)/i) || pegar(/RDO\s*-\s*(\d+)/i) || pegar(/#\s*(\d+)\s*-/);
   let data = '';
   const md = texto.match(/(\d{1,2})\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\w*\.?\s+(\d{4})/i);
   if (md) data = `${md[3]}-${String(MESES[md[2].toLowerCase()]).padStart(2, '0')}-${md[1].padStart(2, '0')}`;
@@ -89,18 +89,36 @@ export function lerRdoMaisControle(conteudo: string): RdoMaisControle {
   };
   const manha = periodo('Manh[ãa]');
   const tarde = periodo('Tarde');
+  // plano B (conteúdo copiado sem as marcações): "Manhã" e "(Praticável)" em linhas seguidas
+  for (const [nome, alvo] of [['Manh[ãa]', manha], ['Tarde', tarde]] as const) {
+    if (!alvo.cond) alvo.cond = texto.match(new RegExp(`${nome}\\s*\\n\\s*\\(([^)]*)\\)`, 'i'))?.[1]?.trim() ?? '';
+  }
 
   // Mão de obra (versão desktop da linha)
   const maoDeObra: RdoMaisControle['maoDeObra'] = [];
   const reMao =
-    /<p class="col-span-4 hidden md:block"><span class="mr-2">(\d+)<\/span>([\s\S]*?)<\/p>\s*<div class="col-span-4 hidden md:block">([\s\S]*?)<\/div>\s*<div class="col-span-4 hidden md:block">([\s\S]*?)<\/div>/gi;
+    /<p[^>]*class="col-span-4 hidden md:block"[^>]*>\s*<span[^>]*>(\d+)<\/span>([\s\S]*?)<\/p>\s*<div[^>]*class="col-span-4 hidden md:block"[^>]*>([\s\S]*?)<\/div>\s*<div[^>]*class="col-span-4 hidden md:block"[^>]*>([\s\S]*?)<\/div>/gi;
   for (let m = reMao.exec(html); m; m = reMao.exec(html)) {
     maoDeObra.push({ qtd: Number(m[1]) || 1, funcao: semTags(m[2]), nome: semTags(m[3]), obs: semTags(m[4]) });
   }
 
+  if (!maoDeObra.length) {
+    // plano B pelo texto: entre "Mão de obra" e "Atividades", linhas "1 Servente de obras (horista)" + nome na linha seguinte
+    const trecho = texto.split(/M[ãa]o de obra/i)[1]?.split(/\n\s*Atividades/i)[0] ?? '';
+    const linhas = trecho.split('\n').map((x) => x.trim()).filter(Boolean);
+    for (let k = 0; k < linhas.length; k++) {
+      const m = linhas[k].match(/^(\d{1,3})\s+(\D.*)$/);
+      if (!m) continue;
+      const [funcao, nomeNaLinha] = m[2].split(/\s+-\s+/);
+      const prox = linhas[k + 1] ?? '';
+      const nome = nomeNaLinha ?? (prox && !/^\d{1,3}\s+\D/.test(prox) && !/^(profissional|observa)/i.test(prox) ? prox : '');
+      maoDeObra.push({ qtd: Number(m[1]), funcao: funcao.trim(), nome: nome.replace(/^-\s*/, '').trim(), obs: '' });
+    }
+  }
+
   // Atividades: tabela com colunas Atividades | Status da Atividade | Comentário
   const atividades: AtividadeRdo[] = [];
-  const tabela = html.match(/Status da Atividade[\s\S]*?<tbody>([\s\S]*?)<\/tbody>/i)?.[1] ?? '';
+  const tabela = html.match(/Status da Atividade[\s\S]*?<tbody[^>]*>([\s\S]*?)<\/tbody>/i)?.[1] ?? '';
   for (const tr of tabela.split(/<tr[^>]*>/i).slice(1)) {
     const tds = tr.split(/<td[^>]*>/i).slice(1).map((x) => semTags(x.replace(/<\/td>[\s\S]*$/i, '')));
     if (!tds[0]) continue;
@@ -114,12 +132,38 @@ export function lerRdoMaisControle(conteudo: string): RdoMaisControle {
     });
   }
 
+  if (!atividades.length) {
+    // plano B pelo texto: "2.8 - DESCRIÇÃO - m" seguido do status e, às vezes, do comentário
+    const trecho = texto.split(/\n\s*Atividades/i).slice(1).join('\n').split(/\n\s*Coment[áa]rios\s*\n/i)[0] ?? '';
+    const linhas = trecho.split('\n').map((x) => x.trim()).filter(Boolean);
+    const vistos = new Set<string>();
+    for (let k = 0; k < linhas.length; k++) {
+      const m = linhas[k].match(/^(\d+(?:\.\d+)+)\s*-\s*(.+?)(?:\s+-\s+([^\s-][^-]{0,8}))?(?:\t.*)?$/);
+      if (!m || vistos.has(m[1])) continue;
+      vistos.add(m[1]);
+      const resto = linhas[k].split('\t').slice(1).map((x) => x.trim());
+      let status = resto[0] ?? '';
+      let comentario = resto[1] ?? '';
+      const prox = (linhas[k + 1] ?? '').replace(/^Status:\s*/i, '');
+      if (!status && /andamento|finaliz|conclu|iniciad|paralis|cancel|n[ãa]o iniciad/i.test(prox)) {
+        status = prox;
+        const depois = linhas[k + 2] ?? '';
+        if (depois && !/^\d+(?:\.\d+)+\s*-/.test(depois) && !/^(atividades|status)/i.test(depois)) comentario = depois;
+      }
+      atividades.push({ codigo: m[1], descricao: m[2].trim(), unidade: (m[3] ?? '').trim(), status, comentario });
+    }
+  }
+
   // Comentários gerais
   const blocoCom = html.match(/>\s*Coment[áa]rios\s*<\/p>\s*<\/header>([\s\S]*?)<\/section>/i)?.[1] ?? '';
-  const comentarios = blocoCom
+  let comentarios = blocoCom
     .split(/<\/div>/i)
     .map((x) => semTags(x))
     .filter(Boolean);
+  if (!comentarios.length) {
+    const trecho = texto.split(/\n\s*Coment[áa]rios\s*\n/i)[1]?.split(/\n\s*(?:Fotos|Arquivos)\b/i)[0] ?? '';
+    comentarios = trecho.split('\n').map((x) => x.trim()).filter(Boolean);
+  }
 
   return {
     numero,
