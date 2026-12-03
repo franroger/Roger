@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { AnaliseObra } from '../lib/calc';
 import { fmtData, fmtMoeda, fmtPct, hojeISO, uid } from '../lib/format';
-import { importarFinanceiroIncremental, lerPlanilhaFinanceira, paraNumero } from '../lib/importar';
+import { importarFinanceiroIncremental, lerPlanilhaFinanceira, paraNumero, type RevisaoAba } from '../lib/importar';
+import RevisaoImportacao from './RevisaoImportacao';
 import type { Lancamento, Obra } from '../lib/types';
 import { CATEGORIAS_DESPESA, CATEGORIAS_RECEITA, ROTULO_CATEGORIA } from '../lib/types';
 import Importador from './Importador';
@@ -24,6 +25,7 @@ export default function Financeiro({ obra, analise: a, atualizar }: Props) {
   const [f, setF] = useState(vazio);
   const [filtroTipo, setFiltroTipo] = useState<'todos' | 'despesa' | 'receita'>('todos');
   const [filtroItem, setFiltroItem] = useState('');
+  const [revisao, setRevisao] = useState<RevisaoAba[]>([]);
 
   const salvar = () => {
     const valor = paraNumero(f.valor);
@@ -87,10 +89,19 @@ export default function Financeiro({ obra, analise: a, atualizar }: Props) {
             rotulo="Importar planilha (despesas e receitas)"
             aoImportarArquivo={async (arquivo) => {
               const { linhas, abas } = await lerPlanilhaFinanceira(arquivo);
-              const { novos, avisos, marcas } = importarFinanceiroIncremental(obra, linhas, hojeISO());
+              const { novos, avisos, marcas, revisao: rev, linhasMudaram } = importarFinanceiroIncremental(obra, linhas, hojeISO());
               const nRec = novos.filter((r) => r.tipo === 'receita').length;
               avisos.unshift(`Abas lidas: ${abas.join(', ')} — entraram ${novos.length - nRec} despesa(s) e ${nRec} receita(s) novas.`);
-              atualizar((o) => ({ ...o, lancamentos: [...o.lancamentos, ...novos], importacoesFinanceiras: marcas }));
+              if (rev.length) avisos.unshift('Há lançamentos antigos alterados na planilha: confira no quadro "Conferência dos lançamentos já computados" logo abaixo.');
+              atualizar((o) => ({
+                ...o,
+                lancamentos: [
+                  ...o.lancamentos.map((l) => (linhasMudaram.has(l.id) && l.origem ? { ...l, origem: { ...l.origem, linha: linhasMudaram.get(l.id)! } } : l)),
+                  ...novos,
+                ],
+                importacoesFinanceiras: marcas,
+              }));
+              setRevisao(rev);
               return { qtd: novos.length, avisos };
             }}
           />
@@ -108,6 +119,11 @@ export default function Financeiro({ obra, analise: a, atualizar }: Props) {
               >
                 Conferir a planilha inteira na próxima
               </button>
+            </div>
+          )}
+          {revisao.length > 0 && (
+            <div style={{ marginTop: '.6rem' }}>
+              <RevisaoImportacao revisao={revisao} atualizar={atualizar} fechar={() => setRevisao([])} />
             </div>
           )}
         </div>

@@ -514,23 +514,114 @@ function semRepetir(existentes: Lancamento[], registros: Lancamento[]): { novos:
   return { novos, repetidos: registros.length - novos.length };
 }
 
+/** Lançamento já computado cuja linha mudou na planilha. */
+export interface Alteracao {
+  atual: Lancamento;
+  novo: Lancamento;
+  campos: string[];
+}
+
+/** O que a conferência das linhas já computadas encontrou numa aba. */
+export interface RevisaoAba {
+  aba: string;
+  alterados: Alteracao[];
+  /** Linhas novas que apareceram no meio das já computadas (acima do marcador). */
+  incluidos: Lancamento[];
+  /** Lançamentos importados antes que não estão mais na planilha. */
+  removidos: Lancamento[];
+}
+
 export interface ResultadoIncremental {
   novos: Lancamento[];
   avisos: string[];
   marcas: Record<string, MarcaImportacao>;
+  revisao: RevisaoAba[];
+  /** Lançamentos que continuam iguais mas mudaram de linha: atualiza só a origem. */
+  linhasMudaram: Map<string, number>;
+}
+
+const ROTULO_CAMPO: [keyof Lancamento, string][] = [
+  ['data', 'data'],
+  ['tipo', 'tipo'],
+  ['valor', 'valor'],
+  ['descricao', 'descrição'],
+  ['quantidade', 'quantidade'],
+  ['unidade', 'unidade'],
+  ['categoria', 'categoria'],
+];
+
+function camposDiferentes(a: Lancamento, b: Lancamento): string[] {
+  return ROTULO_CAMPO.filter(([k]) => {
+    const x = a[k];
+    const y = b[k];
+    if (k === 'valor' || k === 'quantidade') return Math.abs(Number(x ?? 0) - Number(y ?? 0)) > 0.005;
+    if (k === 'descricao' || k === 'unidade') return norm(String(x ?? '')).trim() !== norm(String(y ?? '')).trim();
+    return (x ?? '') !== (y ?? '');
+  }).map(([, r]) => r);
 }
 
 /**
- * Importa só o que entrou na planilha depois do último lançamento já computado.
- * Para cada aba guarda a última linha lida (número e conteúdo). Na próxima importação:
- *  - acha essa linha (no mesmo lugar ou, se inseriram linhas acima, pelo conteúdo) e lê só o que vem depois;
- *  - se não achar (planilha refeita) ou se for a primeira vez, confere lançamento por lançamento para não duplicar.
- * Linhas antigas que foram alteradas na planilha não mudam nada no aplicativo: só geram aviso.
+ * Confere as linhas da planilha com os lançamentos já importados daquela aba.
+ * Iguais → nada muda. Diferentes → pareia pela mesma data e descrição, depois descrição e valor, depois data e valor.
+ */
+function conferir(existentes: Lancamento[], registros: Lancamento[], aba: string) {
+  const linhasMudaram = new Map<string, number>();
+  const chave = (l: Lancamento) => `${chaveLanc(l)}|${(l.quantidade ?? 0).toFixed(3)}`;
+  const livres = [...existentes];
+  const sobra: Lancamento[] = [];
+  // 1) iguais (dá preferência ao da mesma linha)
+  for (const r of registros) {
+    const k = chave(r);
+    let j = livres.findIndex((e) => chave(e) === k && e.origem?.linha === r.origem?.linha);
+    if (j < 0) j = livres.findIndex((e) => chave(e) === k);
+    if (j < 0) sobra.push(r);
+    else {
+      const e = livres.splice(j, 1)[0];
+      if (r.origem && e.origem?.linha !== r.origem.linha) linhasMudaram.set(e.id, r.origem.linha);
+    }
+  }
+  // 2) diferentes: pareia o que sobrou
+  const d = (l: Lancamento) => norm(l.descricao).trim();
+  const criterios: ((a: Lancamento, b: Lancamento) => boolean)[] = [
+    (a, b) => a.data === b.data && d(a) === d(b) && a.tipo === b.tipo,
+    (a, b) => d(a) === d(b) && Math.abs(a.valor - b.valor) < 0.005,
+    (a, b) => a.data === b.data && Math.abs(a.valor - b.valor) < 0.005,
+  ];
+  const alterados: Alteracao[] = [];
+  let resto = sobra;
+  for (const c of criterios) {
+    const fica: Lancamento[] = [];
+    for (const r of resto) {
+      const j = livres.findIndex((e) => c(r, e));
+      if (j < 0) fica.push(r);
+      else {
+        const e = livres.splice(j, 1)[0];
+        alterados.push({ atual: e, novo: r, campos: camposDiferentes(e, r) });
+      }
+    }
+    resto = fica;
+  }
+  const porLinha = (x?: Lancamento) => x?.origem?.linha ?? 0;
+  alterados.sort((x, y) => porLinha(x.novo) - porLinha(y.novo));
+  resto.sort((x, y) => porLinha(x) - porLinha(y));
+  livres.sort((x, y) => porLinha(x) - porLinha(y));
+  return { revisao: { aba, alterados, incluidos: resto, removidos: livres } as RevisaoAba, linhasMudaram };
+}
+
+/**
+ * Importa só o que entrou na planilha depois do último lançamento já computado e,
+ * a cada importação, confere se as linhas já computadas foram alteradas por quem lança.
+ *  - Marcador de cada aba: última linha lida (número e conteúdo). Acha a linha mesmo se inseriram linhas acima.
+ *  - Linhas abaixo do marcador: entram direto.
+ *  - Linhas até o marcador: comparadas com o que está no aplicativo → alterações, inclusões no meio e exclusões vão para revisão.
+ *  - Primeira importação da aba: entra tudo, sem duplicar o que já foi lançado à mão.
  */
 export function importarFinanceiroIncremental(obra: Obra, linhas: Linha[], hoje: string): ResultadoIncremental {
   const avisos: string[] = [];
   const marcasAntes = obra.importacoesFinanceiras ?? {};
   const marcas: Record<string, MarcaImportacao> = { ...marcasAntes };
+  const revisao: RevisaoAba[] = [];
+  const linhasMudaram = new Map<string, number>();
   const porAba = new Map<string, Linha[]>();
   for (const l of linhas) {
     const aba = String((l as Record<string, unknown>).__aba ?? '');
@@ -538,48 +629,71 @@ export function importarFinanceiroIncremental(obra: Obra, linhas: Linha[], hoje:
     porAba.get(aba)!.push(l);
   }
   const novos: Lancamento[] = [];
+  const dataBr = (x?: string) => (x ? x.split('-').reverse().join('/') : 'sem data');
   for (const [aba, ls] of porAba) {
     const chave = norm(aba).trim();
     const m = marcasAntes[chave];
     const jaDaAba = obra.lancamentos.filter((x) => x.origem && norm(x.origem.aba).trim() === chave);
     let corte = -1;
-    let marcaValida = false;
-    if (m && jaDaAba.length) {
-      corte = ls.findIndex((l) => linhaExcel(l, 0) === m.linha && assinaturaLinha(l) === m.assinatura);
+    let semMarca = false;
+    if (jaDaAba.length) {
+      if (m) {
+        corte = ls.findIndex((l) => linhaExcel(l, 0) === m.linha && assinaturaLinha(l) === m.assinatura);
+        if (corte < 0) {
+          for (let i = ls.length - 1; i >= 0; i--)
+            if (assinaturaLinha(ls[i]) === m.assinatura) {
+              corte = i;
+              break;
+            }
+          if (corte >= 0) avisos.push(`${aba}: o último lançamento computado mudou de linha (${m.linha} → ${linhaExcel(ls[corte], corte)}): linhas foram inseridas ou apagadas acima dele.`);
+          else avisos.push(`${aba}: a linha ${m.linha} do último lançamento computado (${dataBr(m.data)}) foi alterada ou apagada — conferi a aba inteira.`);
+        }
+      }
+      // sem marcador válido: tudo o que está até a última linha já importada conta como "já computado"
+      // sem marcador válido: "já computado" vai até a última linha que continua igual a um lançamento do aplicativo
       if (corte < 0) {
-        for (let i = ls.length - 1; i >= 0; i--)
-          if (assinaturaLinha(ls[i]) === m.assinatura) {
+        semMarca = true;
+        const chaves = new Set(jaDaAba.map(chaveLanc));
+        for (let i = ls.length - 1; i >= 0; i--) {
+          const reg = importarFinanceiro(obra, [ls[i]]).registros[0];
+          if (reg && chaves.has(chaveLanc(reg))) {
             corte = i;
             break;
           }
-        if (corte >= 0) avisos.push(`${aba}: o último lançamento computado mudou de linha (${m.linha} → ${linhaExcel(ls[corte], corte)}); linhas foram inseridas ou apagadas acima dele.`);
+        }
       }
-      marcaValida = corte >= 0;
-      if (!marcaValida)
-        avisos.push(`${aba}: não achei a linha ${m.linha} do último lançamento computado (${m.data ? m.data.split('-').reverse().join('/') : 'sem data'}) — a linha foi alterada ou apagada. Conferi lançamento por lançamento para não duplicar.`);
     }
-    const depois = marcaValida ? ls.slice(corte + 1) : ls;
+    // sem marcador: confere a aba inteira (a última linha computada pode ter sido a alterada)
+    const antigas = semMarca ? ls : ls.slice(0, corte + 1);
+    const depois = semMarca ? [] : ls.slice(corte + 1);
     const r = importarFinanceiro(obra, depois);
     avisos.push(...r.avisos.map((a) => `${aba}: ${a}`));
-    if (marcaValida) {
+    if (jaDaAba.length) {
       novos.push(...r.registros);
+      const conf = conferir(jaDaAba, importarFinanceiro(obra, antigas).registros, aba);
+      conf.linhasMudaram.forEach((v, k) => linhasMudaram.set(k, v));
+      const rv = conf.revisao;
+      if (semMarca) {
+        // o que vem depois da última linha ainda igual ao aplicativo é lançamento novo: entra direto
+        const lim = corte >= 0 ? linhaExcel(ls[corte], corte) : 0;
+        const noFim = rv.incluidos.filter((x) => (x.origem?.linha ?? 0) > lim);
+        rv.incluidos = rv.incluidos.filter((x) => (x.origem?.linha ?? 0) <= lim);
+        r.registros.push(...noFim);
+        novos.push(...noFim);
+      }
+      const nRev = rv.alterados.length + rv.incluidos.length + rv.removidos.length;
+      if (nRev) revisao.push(rv);
       avisos.unshift(
-        `${aba}: ${corte + 1} linha(s) já computadas até a linha ${linhaExcel(ls[corte], corte)}${m.data ? ` (${m.data.split('-').reverse().join('/')})` : ''}; ${r.registros.length} lançamento(s) novo(s) depois dela.`,
+        `${aba}: conferidas ${semMarca ? jaDaAba.length : antigas.length} linha(s) já computadas${corte >= 0 ? ` (até a linha ${linhaExcel(ls[corte], corte)})` : ''} — ${
+          nRev
+            ? `${rv.alterados.length} alterada(s), ${rv.incluidos.length} incluída(s) no meio, ${rv.removidos.length} que sumiram da planilha: veja a revisão`
+            : 'nenhuma alteração'
+        }; ${r.registros.length} lançamento(s) novo(s) depois delas.`,
       );
-      // linhas antigas alteradas depois de computadas: avisa, não mexe
-      const antigas = importarFinanceiro(obra, ls.slice(0, corte + 1)).registros;
-      const mudaram = semRepetir(jaDaAba, antigas).novos;
-      if (mudaram.length)
-        avisos.push(
-          `${aba}: ${mudaram.length} linha(s) já computadas estão diferentes na planilha (linhas ${mudaram
-            .slice(0, 8)
-            .map((x) => x.origem?.linha)
-            .join(', ')}${mudaram.length > 8 ? '…' : ''}). O aplicativo não alterou nada: se foi correção, ajuste o lançamento na lista abaixo.`,
-        );
     } else {
       const { novos: n, repetidos } = semRepetir(obra.lancamentos, r.registros);
       novos.push(...n);
-      avisos.unshift(`${aba}: ${n.length} lançamento(s) novo(s)${repetidos ? `; ${repetidos} já estavam no aplicativo e foram ignorados` : ''}.`);
+      avisos.unshift(`${aba}: primeira importação — ${n.length} lançamento(s)${repetidos ? `; ${repetidos} já estavam no aplicativo e foram ignorados` : ''}.`);
     }
     const ult = ls[ls.length - 1];
     if (ult) {
@@ -587,5 +701,22 @@ export function importarFinanceiroIncremental(obra: Obra, linhas: Linha[], hoje:
       marcas[chave] = { aba, linha: linhaExcel(ult, ls.length - 1), assinatura: assinaturaLinha(ult), data: datas[datas.length - 1], em: hoje };
     }
   }
-  return { novos, avisos, marcas };
+  return { novos, avisos, marcas, revisao, linhasMudaram };
+}
+
+/** Aplica as alterações aprovadas na revisão. Mantém a etapa e a parcela escolhidas no aplicativo, salvo se a planilha trouxer etapa. */
+export function aplicarRevisao(lancamentos: Lancamento[], alterados: Alteracao[], incluidos: Lancamento[], removidos: Lancamento[]): Lancamento[] {
+  const alt = new Map(alterados.map((a) => [a.atual.id, a.novo]));
+  const fora = new Set(removidos.map((r) => r.id));
+  return [
+    ...lancamentos
+      .filter((l) => !fora.has(l.id))
+      .map((l) => {
+        const n = alt.get(l.id);
+        if (!n) return l;
+        const { id: _id, itemId, ...resto } = n;
+        return { ...l, ...resto, quantidade: n.quantidade, unidade: n.unidade, itemId: itemId ?? l.itemId };
+      }),
+    ...incluidos,
+  ];
 }
