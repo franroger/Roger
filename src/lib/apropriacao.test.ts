@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apropriarDespesas, custoPorEtapa } from './apropriacao';
+import { apropriarDespesas, casaPalavra, custoPorEtapa, despesasSemRegra, regrasSugeridas } from './apropriacao';
 import { analisarObra } from './calc';
 import type { ItemOrcamento, Lancamento, Obra } from './types';
 
@@ -61,5 +61,120 @@ describe('apropriação automática de despesas', () => {
     const m = analisarObra({ ...o, apropriacao: 'manual' }, '2026-03-31');
     expect(m.despesasSemEtapa).toBe(800);
     expect(m.despesasRateadas).toBe(0);
+  });
+});
+
+describe('regras de insumo (composições)', () => {
+  const obra = (): Obra => ({
+    ...base(),
+    itens: [
+      item('alv', '3.1', 50, { descricao: 'Alvenaria de bloco cerâmico 14x19x39', quantidade: 400 }),
+      item('cha', '3.2', 5, { descricao: 'Chapisco 1:3', quantidade: 1000 }),
+      item('emb', '3.3', 30, { descricao: 'Emboço 1:2:8 e=2,5 cm', quantidade: 500 }),
+      item('pin', '4.1', 10, { descricao: 'Pintura acrílica 2 demãos', quantidade: 1000 }),
+    ],
+    medicoes: ['alv', 'cha', 'emb', 'pin'].map((id, k) => ({ id: `m${k}`, data: '2026-05-20', itemId: id, percentual: 100 })),
+  });
+
+  it('cimento é rateado pelo consumo (m² executados × kg/m²) só entre quem leva cimento', () => {
+    const o = obra();
+    o.regrasInsumo = regrasSugeridas(o);
+    o.lancamentos = [
+      { ...desp('c', '2026-05-10', 2000, 'material'), descricao: 'Cimento CP-II 50 kg' },
+      { ...desp('t', '2026-05-11', 600, 'material'), descricao: 'Tinta acrílica 18 L' },
+    ];
+    const [cim, tin] = apropriarDespesas(o, '2026-05-31');
+    expect(cim.regra?.nome).toBe('Cimento');
+    // alvenaria 400 × 2,2 = 880 kg · chapisco 1000 × 2,0 = 2000 kg · emboço 500 × 4,0 = 2000 kg → 4880 kg
+    expect(cim.partes.get('alv')).toBeCloseTo((2000 * 880) / 4880);
+    expect(cim.partes.get('cha')).toBeCloseTo((2000 * 2000) / 4880);
+    expect(cim.partes.get('emb')).toBeCloseTo((2000 * 2000) / 4880);
+    expect(cim.partes.get('pin')).toBeUndefined();
+    expect(tin.partes.get('pin')).toBeCloseTo(600);
+    expect(tin.partes.size).toBe(1);
+  });
+
+  it('composições da fachada: remoção de rejunte não consome; emboço de cal e areia não leva cimento', () => {
+    const o: Obra = {
+      ...base(),
+      itens: [
+        item('r1', '2.9', 12.7, { descricao: 'Remoção de rejuntamento em cerâmica - mín. 3 mm', quantidade: 3185 }),
+        item('r2', '2.10', 21.18, { descricao: 'Repasse de rejunte em revestimento cerâmico', quantidade: 3185 }),
+        item('as', '2.7', 166.99, { descricao: 'Assentamento de cerâmica esmaltada 10x10 (inclusive capiaços)', quantidade: 30 }),
+        item('em', '2.6', 52.87, { descricao: 'Emboço com argamassa de cal hidratada e areia 1:3', quantidade: 30 }),
+        item('rg', '2.5', 21.75, { descricao: 'Regularização de superfícies com argamassa ACIII', quantidade: 30 }),
+        item('jt', '2.8', 37.81, { descricao: 'Junta de movimentação com mastique e cordão de polietileno', quantidade: 2525, unidade: 'm' }),
+      ],
+    };
+    const r = regrasSugeridas(o);
+    const de = (nome: string) => r.find((x) => x.nome === nome)?.etapas.sort();
+    expect(de('Rejunte')).toEqual(['as', 'r2']);
+    expect(de('Cimento')).toBeUndefined();
+    expect(de('Cal hidratada')).toEqual(['em']);
+    expect(de('Argamassa colante / industrializada')).toEqual(['as', 'rg']);
+    expect(de('Mastique / selante PU')).toEqual(['jt']);
+  });
+
+  it('material sem regra vai para o rateio geral e aparece na lista de sem regra', () => {
+    const o = obra();
+    o.regrasInsumo = regrasSugeridas(o);
+    o.lancamentos = [{ ...desp('x', '2026-05-10', 500, 'material'), descricao: 'Lona plástica preta' }];
+    const [a] = apropriarDespesas(o, '2026-05-31');
+    expect(a.regra).toBeUndefined();
+    expect(a.partes.size).toBe(4);
+    expect(despesasSemRegra(o, '2026-05-31')[0]).toMatchObject({ palavra: 'lona', valor: 500 });
+  });
+
+  it('palavras: plural, acento e prefixo com *', () => {
+    expect(casaPalavra('Sacos de CIMENTOS', 'cimento')).toBe(true);
+    expect(casaPalavra('Calha de alumínio', 'cal')).toBe(false);
+    expect(casaPalavra('Vergalhão CA-50 10mm', 'vergalh*')).toBe(true);
+    expect(casaPalavra('Argamassa AC-III 20 kg', 'ac iii')).toBe(true);
+  });
+});
+
+describe('equipamentos locados nas composições', () => {
+  it('bomba e vibrador vão para o concreto; andaime vai para as etapas que usam andaime', () => {
+    const o: Obra = {
+      ...base(),
+      itens: [
+        item('con', '5.1', 600, { descricao: 'Concreto usinado fck 30 MPa, lançado e adensado', quantidade: 40, unidade: 'm³' }),
+        item('alv', '5.2', 60, { descricao: 'Alvenaria de tijolo cerâmico', quantidade: 300 }),
+        item('pin', '5.3', 20, { descricao: 'Pintura acrílica', quantidade: 600 }),
+      ],
+      medicoes: ['con', 'alv', 'pin'].map((id, k) => ({ id: `m${k}`, data: '2026-05-20', itemId: id, percentual: 50 })),
+    };
+    o.regrasInsumo = regrasSugeridas(o);
+    o.lancamentos = [
+      { ...desp('b', '2026-05-12', 1200, 'equipamento'), descricao: 'Locação bomba de concreto' },
+      { ...desp('v', '2026-05-12', 150, 'equipamento'), descricao: 'Aluguel vibrador de imersão' },
+      { ...desp('a', '2026-05-12', 900, 'equipamento'), descricao: 'Aluguel de andaime tubular' },
+      { ...desp('t', '2026-05-12', 800, 'material'), descricao: 'Tijolo 8 furos milheiro' },
+    ];
+    const [b, v, a, t] = apropriarDespesas(o, '2026-05-31');
+    expect([...b.partes.keys()]).toEqual(['con']);
+    expect([...v.partes.keys()]).toEqual(['con']);
+    // andaime: alvenaria 150 m² e pintura 300 m² no mês (1 m²/m² cada) → 1/3 e 2/3
+    expect(a.partes.get('alv')).toBeCloseTo(300);
+    expect(a.partes.get('pin')).toBeCloseTo(600);
+    expect(a.partes.get('con')).toBeUndefined();
+    expect([...t.partes.keys()]).toEqual(['alv']);
+  });
+
+  it('andaime e caçamba com item próprio na planilha vão para esse item', () => {
+    const o: Obra = {
+      ...base(),
+      itens: [
+        item('and', '1.7', 24891, { descricao: 'Aluguel mensal de andaime suspenso / fachadeiro', unidade: 'vb' }),
+        item('cac', '1.10', 3198, { descricao: 'Remoção de material em caçambas estacionárias', unidade: 'vb' }),
+        item('rej', '2.10', 21.18, { descricao: 'Repasse de rejunte em revestimento cerâmico', quantidade: 3185 }),
+      ],
+    };
+    const r = regrasSugeridas(o);
+    expect(r.find((x) => x.nome?.startsWith('Andaime'))?.etapas).toEqual(['and']);
+    expect(r.find((x) => x.nome?.startsWith('Caçamba'))?.etapas).toEqual(['cac']);
+    o.regrasInsumo = r;
+    o.lancamentos = [{ ...desp('a', '2026-03-05', 5000, 'equipamento'), descricao: 'Locação balancim elétrico março' }];
+    expect([...apropriarDespesas(o, '2026-03-31')[0].partes.keys()]).toEqual(['and']);
   });
 });

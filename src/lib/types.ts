@@ -93,6 +93,22 @@ export interface Obra {
   diasRdo?: RegistroDia[];
   /** Despesas sem etapa: rateio automático pela produção medida (padrão) ou só apropriação manual. */
   apropriacao?: 'automatica' | 'manual';
+  /** Regras de insumo: o material só é rateado entre as etapas que o consomem. */
+  regrasInsumo?: RegraInsumo[];
+}
+
+/** Insumo (palavras da descrição da despesa) → etapas que o consomem. */
+export interface RegraInsumo {
+  id: string;
+  /** Nome do insumo (ex.: "Cimento") e unidade de consumo (kg, m³, L...). */
+  nome?: string;
+  unidade?: string;
+  /** Consumo do insumo por unidade de cada etapa (itemId → coeficiente), como numa composição de custo.
+   *  Com coeficientes, o rateio é pelo consumo (quantidade executada × coeficiente); sem eles, pelo valor produzido. */
+  coeficientes?: Record<string, number>;
+  /** Palavras separadas por vírgula, ex.: "cimento, areia, cal". Termine com * para aceitar o começo da palavra (ex.: "vergalh*"). */
+  insumo: string;
+  etapas: string[];
 }
 
 export type CondicaoDia = 'praticavel' | 'parcial' | 'impraticavel';

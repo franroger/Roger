@@ -88,4 +88,10 @@ produziu no mês da despesa — o que pode entrar na medição (avanço físico 
 Material, mão de obra, terceirizados e outros vão para os serviços de execução; equipamento/andaime, administrativo e
 impostos vão para a administração local. Mês sem produção: base = medido acumulado até o mês; nada medido: cronograma.
 Despesa com etapa escolhida não é rateada. O modo pode ser trocado para manual em Financeiro → Custo por etapa.
+
+**Insumos por etapa (composições):** cada serviço tem os insumos que consome e o consumo por unidade (referência
+SINAPI/TCPO, editável por obra), inclusive equipamentos locados (bomba e vibrador no concreto, andaime e betoneira na
+alvenaria e revestimentos, caçamba e martelete na demolição). Uma despesa cuja descrição casa com um insumo vai só para
+as etapas que o consomem, na proporção quantidade executada no mês × consumo. Equipamento com item próprio na planilha
+(ex.: aluguel de andaime) vai para esse item. Materiais sem regra aparecem destacados para o usuário criar a regra.
 Código: `src/lib/apropriacao.ts`; tela: `src/components/Apropriacao.tsx`.

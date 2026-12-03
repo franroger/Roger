@@ -9,10 +9,14 @@
  * Grupos: material, mão de obra e terceirizados vão para os serviços de execução;
  * equipamento/andaime, administrativo e impostos vão para administração local.
  * Sem produção no mês, usa o acumulado medido até o fim do mês; sem nada medido, o cronograma.
+ *
+ * Regras de insumo: quando a descrição da despesa casa com uma regra (ex.: "cimento" → alvenaria,
+ * chapisco, emboço), o rateio é feito só entre as etapas da regra — nunca vai para quem não consome.
  */
 import { executadoItem, planejadoItem, valorVenda, custoPrevisto } from './calc';
+import { uid } from './format';
 import { ehAdministracao } from './producao';
-import type { ItemOrcamento, Lancamento, Obra } from './types';
+import type { ItemOrcamento, Lancamento, Obra, RegraInsumo } from './types';
 
 export type GrupoRateio = 'execucao' | 'administracao';
 export type Criterio = 'direta' | 'mes' | 'acumulado' | 'cronograma' | 'pendente';
@@ -38,6 +42,7 @@ export const ROTULO_CRITERIO: Record<Criterio, string> = {
 export interface Apropriacao {
   lancamento: Lancamento;
   grupo?: GrupoRateio;
+  regra?: RegraInsumo;
   criterio: Criterio;
   /** Parte de cada etapa (itemId → R$). */
   partes: Map<string, number>;
@@ -54,20 +59,24 @@ const fimMesAnterior = (mes: string) => {
   const [a, m] = mes.split('-').map(Number);
   return new Date(Date.UTC(a, m - 1, 0)).toISOString().slice(0, 10);
 };
-/** Peso em R$ da etapa: preço de venda; sem preço, o custo orçado. */
-const valorBase = (i: ItemOrcamento) => valorVenda(i) || custoPrevisto(i);
 
 export interface BaseMes {
   mes: string;
-  grupo: GrupoRateio;
+  grupo: GrupoRateio | 'regra';
   criterio: Criterio;
   pesos: Map<string, number>; // itemId → R$ que serve de base
 }
 
-/** Base de rateio de um grupo num mês, com as quedas para acumulado e cronograma. */
-export function baseDoMes(obra: Obra, mes: string, grupo: GrupoRateio): BaseMes {
+/**
+ * Base de rateio num mês, com as quedas para acumulado e cronograma.
+ * Com `etapas` (regra de insumo), só essas etapas entram e não há queda para as demais.
+ */
+export function baseDoMes(obra: Obra, mes: string, grupo: GrupoRateio | 'regra', etapas?: string[], coeficientes?: Record<string, number>): BaseMes {
+  // com coeficientes (composição), o peso é o consumo: quantidade × coeficiente; senão, o valor produzido
+  const temCoef = !!coeficientes && Object.values(coeficientes).some((c) => c > 0);
+  const valorBase = (i: ItemOrcamento) => (temCoef ? i.quantidade * (coeficientes![i.id] ?? 0) : valorVenda(i) || custoPrevisto(i));
   const todos = obra.itens.filter((i) => valorBase(i) > 0);
-  const doGrupo = todos.filter((i) => (grupo === 'administracao') === ehAdministracao(i));
+  const doGrupo = etapas ? todos.filter((i) => etapas.includes(i.id)) : todos.filter((i) => (grupo === 'administracao') === ehAdministracao(i));
   const ate = fimDoMes(mes);
   const antes = fimMesAnterior(mes);
   const tentar = (itens: ItemOrcamento[]): BaseMes | null => {
@@ -85,7 +94,7 @@ export function baseDoMes(obra: Obra, mes: string, grupo: GrupoRateio): BaseMes 
       calc((i) => ((planejadoItem(i, ate) - planejadoItem(i, antes)) / 100) * valorBase(i), 'cronograma')
     );
   };
-  return tentar(doGrupo) ?? tentar(todos) ?? { mes, grupo, criterio: 'pendente', pesos: new Map() };
+  return tentar(doGrupo) ?? (etapas ? null : tentar(todos)) ?? { mes, grupo, criterio: 'pendente', pesos: new Map() };
 }
 
 const cache = new WeakMap<Obra, Map<string, Apropriacao[]>>();
@@ -111,15 +120,15 @@ export function apropriarDespesas(obra: Obra, data: string): Apropriacao[] {
       continue;
     }
     const grupo = GRUPO_DA_CATEGORIA[l.categoria] ?? 'execucao';
-    // a base do mês corrente só vai até a data da análise
+    const regra = regraDoLancamento(obra, l);
     const mes = l.data.slice(0, 7);
-    const chave = `${mes}|${grupo}`;
+    const chave = regra ? `${mes}|r:${regra.id}` : `${mes}|${grupo}`;
     let b = bases.get(chave);
-    if (!b) bases.set(chave, (b = baseDoMes(obra, mes, grupo)));
+    if (!b) bases.set(chave, (b = regra ? baseDoMes(obra, mes, 'regra', regra.etapas, regra.coeficientes) : baseDoMes(obra, mes, grupo)));
     const total = [...b.pesos.values()].reduce((s, v) => s + v, 0);
     const partes = new Map<string, number>();
     if (total > 0) for (const [id, v] of b.pesos) partes.set(id, (l.valor * v) / total);
-    out.push({ lancamento: l, grupo, criterio: total > 0 ? b.criterio : 'pendente', partes });
+    out.push({ lancamento: l, grupo, regra, criterio: total > 0 ? b.criterio : 'pendente', partes });
   }
   porData.set(data, out);
   return out;
@@ -140,14 +149,185 @@ export function custoPorEtapa(obra: Obra, data: string) {
 
 /** Resumo mensal do rateio, para conferência. */
 export function resumoMensal(obra: Obra, data: string) {
-  const meses = new Map<string, { mes: string; grupo: GrupoRateio; criterio: Criterio; valor: number; qtd: number }>();
+  const meses = new Map<string, { mes: string; grupo: GrupoRateio; regra?: RegraInsumo; criterio: Criterio; valor: number; qtd: number }>();
   for (const a of apropriarDespesas(obra, data)) {
     if (a.criterio === 'direta' || !a.grupo) continue;
-    const k = `${a.lancamento.data.slice(0, 7)}|${a.grupo}`;
-    const m = meses.get(k) ?? { mes: a.lancamento.data.slice(0, 7), grupo: a.grupo, criterio: a.criterio, valor: 0, qtd: 0 };
+    const k = `${a.lancamento.data.slice(0, 7)}|${a.regra ? `r:${a.regra.id}` : a.grupo}|${a.criterio}`;
+    const m = meses.get(k) ?? { mes: a.lancamento.data.slice(0, 7), grupo: a.grupo, regra: a.regra, criterio: a.criterio, valor: 0, qtd: 0 };
     m.valor += a.lancamento.valor;
     m.qtd++;
     meses.set(k, m);
   }
   return [...meses.values()].sort((x, y) => (x.mes < y.mes ? 1 : x.mes > y.mes ? -1 : x.grupo < y.grupo ? -1 : 1));
+}
+
+/* ------------------------------------------------------------------ */
+/* Regras de insumo                                                      */
+/* ------------------------------------------------------------------ */
+
+export const normTxt = (s: string) =>
+  String(s ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+const escapar = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Palavras da regra: inteiras (aceitando plural); com * no fim, vale o começo da palavra. */
+export function palavrasDaRegra(insumo: string): string[] {
+  return insumo
+    .split(/[,;\n]+/)
+    .map((x) => normTxt(x).trim())
+    .filter(Boolean);
+}
+
+export function casaPalavra(texto: string, palavra: string): boolean {
+  const t = ` ${normTxt(texto).replace(/[^a-z0-9*]+/g, ' ')} `;
+  const prefixo = palavra.endsWith('*');
+  const p = escapar(palavra.replace(/\*+$/, '').replace(/[^a-z0-9]+/g, ' ').trim());
+  if (!p) return false;
+  return new RegExp(prefixo ? ` ${p}` : ` ${p}(?:s|es)? `).test(t);
+}
+
+/** Primeira regra cuja palavra aparece na descrição da despesa. */
+export function regraDoLancamento(obra: Obra, l: Lancamento): RegraInsumo | undefined {
+  const regras = obra.regrasInsumo ?? [];
+  if (!regras.length || !l.descricao) return undefined;
+  return regras.find((r) => r.etapas.length && palavrasDaRegra(r.insumo).some((p) => casaPalavra(l.descricao, p)));
+}
+
+/* ------------------------------------------------------------------ */
+/* Composições de referência (consumo médio por unidade de serviço)     */
+/* ------------------------------------------------------------------ */
+
+/** Insumos: palavras que identificam a despesa e unidade de consumo. */
+export const INSUMOS: Record<string, { nome: string; palavras: string; unidade: string }> = {
+  cimento: { nome: 'Cimento', palavras: 'cimento', unidade: 'kg' },
+  areia: { nome: 'Areia', palavras: 'areia', unidade: 'm³' },
+  cal: { nome: 'Cal hidratada', palavras: 'cal, cal hidratada', unidade: 'kg' },
+  brita: { nome: 'Brita', palavras: 'brita, pedra britada', unidade: 'm³' },
+  colante: { nome: 'Argamassa colante / industrializada', palavras: 'argamassa colante, colante, ac iii, aciii, ac ii, acii, ac i, aci, argamassa industrializada', unidade: 'kg' },
+  rejunte: { nome: 'Rejunte', palavras: 'rejunte', unidade: 'kg' },
+  ceramica: { nome: 'Cerâmica / pastilha', palavras: 'ceramica, pastilha, porcelanato, azulejo, revestimento ceramico', unidade: 'm²' },
+  bloco: { nome: 'Bloco / tijolo', palavras: 'bloco, tijolo', unidade: 'un' },
+  tinta: { nome: 'Tinta', palavras: 'tinta', unidade: 'L' },
+  selador: { nome: 'Selador / fundo', palavras: 'selador, fundo preparador', unidade: 'L' },
+  massa: { nome: 'Massa corrida / acrílica', palavras: 'massa corrida, massa acrilica', unidade: 'kg' },
+  textura: { nome: 'Textura', palavras: 'textura', unidade: 'kg' },
+  hidrofugante: { nome: 'Hidrofugante', palavras: 'hidrofugante, silano, siloxano', unidade: 'L' },
+  mastique: { nome: 'Mastique / selante PU', palavras: 'mastique, selante pu, selante, poliuretano, pu', unidade: 'L' },
+  delimitador: { nome: 'Delimitador (tarucel)', palavras: 'tarucel, cordao de polietileno, delimitador', unidade: 'm' },
+  silicone: { nome: 'Silicone', palavras: 'silicone', unidade: 'L' },
+  epoxi: { nome: 'Resina epóxi', palavras: 'epoxi, sikadur, resina epoxi', unidade: 'kg' },
+  manta: { nome: 'Manta asfáltica', palavras: 'manta', unidade: 'm²' },
+  primer: { nome: 'Primer asfáltico', palavras: 'primer, emulsao asfaltica', unidade: 'L' },
+  aco: { nome: 'Aço', palavras: 'aco, vergalh*, ferro', unidade: 'kg' },
+  arame: { nome: 'Arame recozido', palavras: 'arame', unidade: 'kg' },
+  concreto: { nome: 'Concreto usinado', palavras: 'concreto usinado', unidade: 'm³' },
+  limpador: { nome: 'Limpador químico (Remox, ácido)', palavras: 'remox, acido, acido muriatico, desincrustante', unidade: 'L' },
+  // equipamentos locados
+  bomba: { nome: 'Bomba de concreto (locação)', palavras: 'bomba de concreto, bomba lanca, bomba estacionaria, bombeamento', unidade: 'h' },
+  vibrador: { nome: 'Vibrador de concreto (locação)', palavras: 'vibrador, mangote', unidade: 'h' },
+  betoneira: { nome: 'Betoneira (locação)', palavras: 'betoneira', unidade: 'h' },
+  andaime: { nome: 'Andaime / balancim (locação)', palavras: 'andaime*, balancim, balancins, fachadeiro, plataforma suspensa, cadeirinha', unidade: 'm²·mês' },
+  cacamba: { nome: 'Caçamba de entulho', palavras: 'cacamba*, entulho', unidade: 'm³' },
+  martelete: { nome: 'Martelete / rompedor (locação)', palavras: 'martelete, rompedor, marreta eletrica', unidade: 'h' },
+  lavadora: { nome: 'Lavadora de alta pressão (locação)', palavras: 'lavadora, hidrojateadora, jateadora, wap', unidade: 'h' },
+};
+
+/** Equipamentos que, se a planilha tiver um item próprio (ex.: 1.7 aluguel de andaime), vão para esse item. */
+const ITEM_PROPRIO_DO_EQUIPAMENTO: Record<string, RegExp> = {
+  andaime: /andaime|balancim|fachadeiro|plataforma suspensa/,
+  cacamba: /cacamba|entulho|remocao de material/,
+  bomba: /bomba de concreto|bombeamento/,
+  betoneira: /betoneira/,
+};
+
+/**
+ * Composições de referência: que insumos cada serviço consome e quanto por unidade do serviço.
+ * Valores médios de mercado (ordem de grandeza SINAPI/TCPO), editáveis em cada obra.
+ * A primeira composição que casar com a descrição da etapa vale; `nao` exclui (ex.: remoção de rejunte não consome rejunte).
+ */
+export const COMPOSICOES: { servico: RegExp; nao?: RegExp; unidade: string; consumo: Record<string, number> }[] = [
+  // andaime: m² de fachada ocupados por unidade do serviço (serviços em metro ocupam ~0,3 m² por m)
+  { servico: /remocao de rejunt|raspagem de rejunt/, unidade: 'm2', consumo: { andaime: 1 } },
+  { servico: /demolic|remoc|retirada|apicoamento/, unidade: 'm2', consumo: { cacamba: 0.03, martelete: 0.1, andaime: 1 } },
+  { servico: /jato de alta|hidrojat|lavagem/, unidade: 'm2', consumo: { lavadora: 0.03, andaime: 1 } },
+  { servico: /ensaio|percuss/, unidade: '', consumo: {} },
+  { servico: /chapisco/, unidade: 'm2', consumo: { cimento: 2.0, areia: 0.005, betoneira: 0.01, andaime: 1 } },
+  { servico: /(emboco|reboco|massa unica).*\bcal\b.*areia|\bcal\b.*areia.*(emboco|reboco)/, nao: /cimento/, unidade: 'm2', consumo: { cal: 5.0, areia: 0.025, betoneira: 0.03, andaime: 1 } },
+  { servico: /emboco|reboco|massa unica/, unidade: 'm2', consumo: { cimento: 4.0, cal: 3.5, areia: 0.028, betoneira: 0.03, andaime: 1 } },
+  { servico: /regulariza.*(ac ?i|colante|industrializad)/, unidade: 'm2', consumo: { colante: 8.0, andaime: 1 } },
+  { servico: /regulariza|contrapiso/, unidade: 'm2', consumo: { cimento: 12.0, areia: 0.035, betoneira: 0.04 } },
+  { servico: /alvenaria/, unidade: 'm2', consumo: { bloco: 13.5, cimento: 2.2, cal: 1.8, areia: 0.012, betoneira: 0.02, andaime: 1 } },
+  { servico: /rejunt/, unidade: 'm2', consumo: { rejunte: 0.8, andaime: 1 } }, // antes de cerâmica: "repasse de rejunte em revestimento cerâmico"
+  { servico: /assentamento|revestimento ceramico|ceramica|pastilha|porcelanato|azulejo/, unidade: 'm2', consumo: { ceramica: 1.1, colante: 5.0, rejunte: 0.8, andaime: 1 } },
+  { servico: /junta/, unidade: 'm', consumo: { mastique: 0.08, delimitador: 1.05, andaime: 0.3 } },
+  { servico: /silicone|vedacao de esquadria/, unidade: 'm', consumo: { silicone: 0.04, andaime: 0.3 } },
+  { servico: /trinca|fissura/, unidade: 'm', consumo: { epoxi: 0.3, andaime: 0.3 } },
+  { servico: /hidrofug|silano|siloxano/, unidade: 'm2', consumo: { hidrofugante: 0.4, andaime: 1 } },
+  { servico: /textura/, unidade: 'm2', consumo: { textura: 1.5, selador: 0.1, andaime: 1 } },
+  { servico: /massa corrida|emassamento/, unidade: 'm2', consumo: { massa: 1.0 } },
+  { servico: /pintura/, unidade: 'm2', consumo: { tinta: 0.3, selador: 0.1, andaime: 1 } },
+  { servico: /impermeabiliz.*manta|manta asfalt/, unidade: 'm2', consumo: { manta: 1.15, primer: 0.4 } },
+  { servico: /limpeza.*(remox|acid|quimic)/, unidade: 'm2', consumo: { limpador: 0.15, andaime: 1 } },
+  { servico: /concreto usinado|lancamento de concreto|concretagem/, unidade: 'm3', consumo: { concreto: 1.05, bomba: 0.08, vibrador: 0.15 } },
+  { servico: /concreto/, unidade: 'm3', consumo: { cimento: 350, areia: 0.6, brita: 0.8, betoneira: 0.6, vibrador: 0.15 } },
+  { servico: /armac|armadura|\baco\b/, unidade: 'kg', consumo: { aco: 1.1, arame: 0.02 } },
+];
+
+const unidadeNorm = (u: string) =>
+  normTxt(u)
+    .replace(/²/g, '2')
+    .replace(/³/g, '3')
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/^ml$/, 'm');
+
+/** Composição de referência de uma etapa (undefined = nenhuma reconhecida ou unidade diferente). */
+export function composicaoDaEtapa(item: ItemOrcamento) {
+  const d = normTxt(item.descricao).replace(/[^a-z0-9]+/g, ' ');
+  const c = COMPOSICOES.find((x) => x.servico.test(d) && !(x.nao && x.nao.test(d)));
+  if (!c || !Object.keys(c.consumo).length) return undefined;
+  if (unidadeNorm(item.unidade) !== c.unidade) return undefined;
+  return c;
+}
+
+/** Regras sugeridas pelas composições: um insumo → as etapas que o consomem, com o consumo por unidade. */
+export function regrasSugeridas(obra: Obra): RegraInsumo[] {
+  const existentes = new Set((obra.regrasInsumo ?? []).map((r) => normTxt(r.nome ?? r.insumo)));
+  const porInsumo = new Map<string, Record<string, number>>();
+  for (const i of obra.itens) {
+    if (ehAdministracao(i) || !(i.quantidade > 0)) continue;
+    const c = composicaoDaEtapa(i);
+    if (!c) continue;
+    for (const [ins, coef] of Object.entries(c.consumo)) {
+      const m = porInsumo.get(ins) ?? {};
+      m[i.id] = coef;
+      porInsumo.set(ins, m);
+    }
+  }
+  // equipamento com item próprio na planilha (ex.: aluguel de andaime) vai para esse item, onde está a receita dele
+  for (const [ins, re] of Object.entries(ITEM_PROPRIO_DO_EQUIPAMENTO)) {
+    const proprio = obra.itens.find((i) => i.quantidade > 0 && re.test(normTxt(i.descricao).replace(/[^a-z0-9]+/g, ' ')));
+    if (proprio) porInsumo.set(ins, { [proprio.id]: 0 });
+  }
+  return [...porInsumo.entries()]
+    .map(([ins, coef]) => ({ id: uid(), nome: INSUMOS[ins].nome, unidade: INSUMOS[ins].unidade, insumo: INSUMOS[ins].palavras, etapas: Object.keys(coef), coeficientes: Object.fromEntries(Object.entries(coef).filter(([, v]) => v > 0)) }))
+    .filter((r) => !existentes.has(normTxt(r.nome)));
+}
+
+/** Despesas rateadas sem regra de insumo (material/outros), agrupadas pela primeira palavra da descrição. */
+export function despesasSemRegra(obra: Obra, data: string) {
+  const grupos = new Map<string, { palavra: string; exemplo: string; valor: number; qtd: number }>();
+  for (const a of apropriarDespesas(obra, data)) {
+    if (a.criterio === 'direta' || a.regra) continue;
+    const c = a.lancamento.categoria;
+    if (c !== 'material' && c !== 'outros') continue;
+    const palavra = normTxt(a.lancamento.descricao).replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/).find((w) => w.length >= 3) ?? '(sem descrição)';
+    const g = grupos.get(palavra) ?? { palavra, exemplo: a.lancamento.descricao, valor: 0, qtd: 0 };
+    g.valor += a.lancamento.valor;
+    g.qtd++;
+    grupos.set(palavra, g);
+  }
+  return [...grupos.values()].sort((x, y) => y.valor - x.valor);
 }

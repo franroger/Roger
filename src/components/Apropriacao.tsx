@@ -3,6 +3,7 @@ import { GRUPO_DA_CATEGORIA, ROTULO_CRITERIO, apropriacaoAtiva, baseDoMes, resum
 import type { AnaliseObra } from '../lib/calc';
 import { fmtMoeda, fmtPct } from '../lib/format';
 import { ROTULO_CATEGORIA, type Obra } from '../lib/types';
+import RegrasInsumo from './RegrasInsumo';
 
 type Props = { obra: Obra; analise: AnaliseObra; atualizar: (fn: (o: Obra) => Obra) => void };
 
@@ -70,7 +71,7 @@ export default function ApropriacaoCard({ obra, analise: a, atualizar }: Props) 
               Valor medido da etapa no mês = avanço físico do mês (diário de obra ou medição) × valor de venda da etapa.
             </li>
             <li>
-              Parte da etapa = despesa × (medido da etapa no mês ÷ medido de todas as etapas do grupo no mês).
+              Sem regra de insumo: parte da etapa = despesa × (medido da etapa no mês ÷ medido de todas as etapas do grupo no mês).
               <br />
               Exemplo: R$ 800 de material em março; no mês, o rejunte mediu R$ 3.000 e a junta R$ 1.000 → R$ 600 para o rejunte e R$ 200 para a junta.
             </li>
@@ -80,6 +81,12 @@ export default function ApropriacaoCard({ obra, analise: a, atualizar }: Props) 
             </li>
             <li>
               Mês sem produção medida: usa o <b>acumulado medido até o mês</b>. Nada medido ainda: usa o <b>previsto no cronograma</b> do mês.
+            </li>
+            <li>
+              <b>Insumos por etapa:</b> quando a descrição da despesa casa com um insumo da tabela de composições (cimento, rejunte, tinta, aluguel de
+              bomba, andaime…), ela vai <b>só para as etapas que consomem aquele insumo</b>, na proporção do consumo: quantidade executada no mês × consumo
+              por unidade (ex.: cimento 2,0 kg/m² no chapisco e 4,0 kg/m² no emboço). Equipamento com item próprio na planilha (ex.: aluguel de andaime)
+              vai para esse item.
             </li>
             <li>
               Despesa com etapa escolhida (na planilha ou na lista abaixo) <b>não é rateada</b>: vai inteira para aquela etapa.
@@ -154,6 +161,8 @@ export default function ApropriacaoCard({ obra, analise: a, atualizar }: Props) 
         pode ser medido.
       </div>
 
+      {auto && <RegrasInsumo obra={obra} data={a.data} atualizar={atualizar} />}
+
       {auto && a.despesasRateadas > 0 && (
         <div style={{ marginTop: '.6rem' }}>
           <button className="btn sec mini" onClick={() => setDetalhe((x) => !x)}>
@@ -165,7 +174,7 @@ export default function ApropriacaoCard({ obra, analise: a, atualizar }: Props) 
                 <thead>
                   <tr>
                     <th>Mês</th>
-                    <th>Grupo</th>
+                    <th>Insumo / grupo</th>
                     <th className="num">Despesas sem etapa</th>
                     <th>Base usada</th>
                     <th>Para onde foi (maiores partes)</th>
@@ -173,13 +182,13 @@ export default function ApropriacaoCard({ obra, analise: a, atualizar }: Props) 
                 </thead>
                 <tbody>
                   {meses.map((m) => {
-                    const b = baseDoMes(obra, m.mes, m.grupo);
+                    const b = m.regra ? baseDoMes(obra, m.mes, 'regra', m.regra.etapas, m.regra.coeficientes) : baseDoMes(obra, m.mes, m.grupo);
                     const tb = [...b.pesos.values()].reduce((s, v) => s + v, 0);
                     const maiores = [...b.pesos.entries()].sort((x, y) => y[1] - x[1]).slice(0, 4);
                     return (
-                      <tr key={`${m.mes}${m.grupo}`}>
+                      <tr key={`${m.mes}${m.regra?.id ?? m.grupo}${m.criterio}`}>
                         <td>{nomeMes(m.mes)}</td>
-                        <td className="peq">{m.grupo === 'execucao' ? 'Execução' : 'Administração'}</td>
+                        <td className="peq">{m.regra ? <b>{m.regra.nome || m.regra.insumo}</b> : m.grupo === 'execucao' ? 'Execução (sem regra)' : 'Administração'}</td>
                         <td className="num">
                           {fmtMoeda(m.valor)} <span className="muted peq">({m.qtd})</span>
                         </td>
