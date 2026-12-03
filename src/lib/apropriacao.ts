@@ -215,7 +215,7 @@ export const INSUMOS: Record<string, { nome: string; palavras: string; unidade: 
   massa: { nome: 'Massa corrida / acrílica', palavras: 'massa corrida, massa acrilica', unidade: 'kg' },
   textura: { nome: 'Textura', palavras: 'textura', unidade: 'kg' },
   hidrofugante: { nome: 'Hidrofugante', palavras: 'hidrofugante, silano, siloxano', unidade: 'L' },
-  mastique: { nome: 'Mastique / selante PU', palavras: 'mastique, selante pu, selante, poliuretano, pu', unidade: 'L' },
+  mastique: { nome: 'Mastique / selante PU', palavras: 'mastique, selante pu, poliuretano, pu, sikaflex, pu 40', unidade: 'L' },
   delimitador: { nome: 'Delimitador (tarucel)', palavras: 'tarucel, cordao de polietileno, delimitador', unidade: 'm' },
   silicone: { nome: 'Silicone', palavras: 'silicone', unidade: 'L' },
   epoxi: { nome: 'Resina epóxi', palavras: 'epoxi, sikadur, resina epoxi', unidade: 'kg' },
@@ -233,11 +233,15 @@ export const INSUMOS: Record<string, { nome: string; palavras: string; unidade: 
   cacamba: { nome: 'Caçamba de entulho', palavras: 'cacamba*, entulho', unidade: 'm³' },
   martelete: { nome: 'Martelete / rompedor (locação)', palavras: 'martelete, rompedor, marreta eletrica', unidade: 'h' },
   lavadora: { nome: 'Lavadora de alta pressão (locação)', palavras: 'lavadora, hidrojateadora, jateadora, wap', unidade: 'h' },
+  // proteção do trabalhador
+  altura: { nome: 'Trabalho em altura (corda, cinto, talabarte)', palavras: 'corda, cinto, cinto paraquedista, talabarte*, trava quedas, travaquedas, mosquetao, mosquetoes, linha de vida', unidade: '' },
+  epi: { nome: 'EPI e fardamento', palavras: 'epi, bota*, botina*, capacete*, fardamento*, farda*, uniforme*, camisa*, calca, calcas, luvas, luva de raspa, luva de vaqueta, luva nitrilica, luva latex, oculos, protetor auricular, abafador, mascara*, respirador*', unidade: '' },
 };
 
 /** Equipamentos que, se a planilha tiver um item próprio (ex.: 1.7 aluguel de andaime), vão para esse item. */
 const ITEM_PROPRIO_DO_EQUIPAMENTO: Record<string, RegExp> = {
   andaime: /andaime|balancim|fachadeiro|plataforma suspensa/,
+  altura: /andaime|balancim|fachadeiro|plataforma suspensa|linha de vida/,
   cacamba: /cacamba|entulho|remocao de material/,
   bomba: /bomba de concreto|bombeamento/,
   betoneira: /betoneira/,
@@ -306,6 +310,12 @@ export function regrasSugeridas(obra: Obra): RegraInsumo[] {
       porInsumo.set(ins, m);
     }
   }
+  // EPI e fardamento acompanham a mão de obra: todos os serviços de execução, pelo valor produzido
+  const execucao = obra.itens.filter((i) => !ehAdministracao(i) && i.quantidade > 0 && composicaoDaEtapa(i)).map((i) => i.id);
+  if (execucao.length) porInsumo.set('epi', Object.fromEntries(execucao.map((id) => [id, 0])));
+  // corda, cinto e talabarte acompanham o acesso (balancim/andaime): mesmas etapas do andaime
+  const andaime = porInsumo.get('andaime');
+  if (andaime) porInsumo.set('altura', Object.fromEntries(Object.keys(andaime).map((id) => [id, 0])));
   // equipamento com item próprio na planilha (ex.: aluguel de andaime) vai para esse item, onde está a receita dele
   for (const [ins, re] of Object.entries(ITEM_PROPRIO_DO_EQUIPAMENTO)) {
     const proprio = obra.itens.find((i) => i.quantidade > 0 && re.test(normTxt(i.descricao).replace(/[^a-z0-9]+/g, ' ')));

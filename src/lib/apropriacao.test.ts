@@ -178,3 +178,32 @@ describe('equipamentos locados nas composições', () => {
     expect([...apropriarDespesas(o, '2026-03-31')[0].partes.keys()]).toEqual(['and']);
   });
 });
+
+describe('EPI e trabalho em altura', () => {
+  it('EPI vai para todos os serviços de execução pelo valor; corda e cinto vão com o balancim', () => {
+    const o: Obra = {
+      ...base(),
+      itens: [
+        item('and', '1.7', 24891, { descricao: 'Aluguel mensal de andaime suspenso / fachadeiro', unidade: 'vb' }),
+        item('rej', '2.10', 20, { descricao: 'Repasse de rejunte em revestimento cerâmico', quantidade: 1000 }),
+        item('jt', '2.8', 40, { descricao: 'Junta de movimentação com mastique e cordão de polietileno', quantidade: 500, unidade: 'm' }),
+      ],
+      medicoes: [
+        { id: 'm1', data: '2026-03-20', itemId: 'rej', percentual: 10 }, // R$ 2.000
+        { id: 'm2', data: '2026-03-20', itemId: 'jt', percentual: 10 }, // R$ 2.000
+      ],
+    };
+    o.regrasInsumo = regrasSugeridas(o);
+    o.lancamentos = [
+      { ...desp('b', '2026-03-05', 300, 'material'), descricao: 'Bota de segurança e capacete' },
+      { ...desp('c', '2026-03-05', 500, 'material'), descricao: 'Cinto paraquedista e talabarte' },
+      { ...desp('d', '2026-03-05', 100, 'material'), descricao: 'Cordão de polietileno 10 mm' },
+    ];
+    const [epi, alt, cord] = apropriarDespesas(o, '2026-03-31');
+    expect(epi.regra?.nome).toBe('EPI e fardamento');
+    expect(epi.partes.get('rej')).toBeCloseTo(150);
+    expect(epi.partes.get('jt')).toBeCloseTo(150);
+    expect([...alt.partes.keys()]).toEqual(['and']);
+    expect([...cord.partes.keys()]).toEqual(['jt']); // cordão (delimitador) não é corda
+  });
+});
