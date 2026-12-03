@@ -95,3 +95,11 @@ alvenaria e revestimentos, caçamba e martelete na demolição). Uma despesa cuj
 as etapas que o consomem, na proporção quantidade executada no mês × consumo. Equipamento com item próprio na planilha
 (ex.: aluguel de andaime) vai para esse item. Materiais sem regra aparecem destacados para o usuário criar a regra.
 Código: `src/lib/apropriacao.ts`; tela: `src/components/Apropriacao.tsx`.
+
+### Planilha financeira com várias abas
+
+O importador do Financeiro lê a aba de despesas e a aba de receitas da mesma planilha: abas chamadas
+"Receitas", "Recebimentos", "Faturamento" ou "Entradas" viram receita; "Despesas", "Custos", "Materiais", "Mão de obra",
+"Pagamentos" etc. viram despesa; a primeira aba entra sempre. Reimportar não duplica (mesma data, tipo, valor e descrição).
+Receita com "sinal", "adiantamento" ou "entrada" na descrição é lançada como adiantamento; as demais, como medição/parcela,
+e quitam as parcelas do contrato em ordem.

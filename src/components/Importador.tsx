@@ -5,7 +5,8 @@ const TEXTO: Record<TipoImportacao, string> = {
   diario: 'Aceita o RDO em Excel (abas "Produção" e "Dias") ou uma planilha simples. Produção: Data, Etapa (código), Local (nome da fachada/área), Prumada (ex.: 3 ou 1-4), Pavimento inicial, Pavimento final, Quantidade, Equipe, Observação. Use o trecho (prumada + pavimentos) OU a quantidade.',
   orcamento: 'Colunas reconhecidas: Código, Descrição, Unidade, Quantidade, Preço unitário (ou Preço total), Custo unitário (ou Custo total), Execução (Própria / Terceirizada / Mista), Responsável, Início, Fim.',
   andamento: 'Colunas reconhecidas: Data, Código ou Etapa, % Acumulado, Observação. A etapa é localizada pelo código ou pela descrição da planilha orçamentária.',
-  financeiro: 'Colunas reconhecidas: Data, Tipo (Despesa/Receita) — ou colunas separadas Entrada/Saída —, Etapa (código), Categoria, Descrição, Valor.',
+  financeiro:
+    'Lê a aba de despesas e a aba "Receitas" (ou "Recebimentos"/"Entradas"): o tipo vem do nome da aba. Colunas: Data, Valor, Descrição, Categoria e Etapa (opcionais). Numa aba só, use a coluna Tipo (Despesa/Receita) ou Entrada/Saída. Reimportar a mesma planilha não duplica: lançamentos com mesma data, tipo, valor e descrição são ignorados.',
 };
 
 /** Botão de importação de planilha Excel/CSV com retorno de avisos. */

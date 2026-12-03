@@ -83,6 +83,28 @@ export async function lerPlanilha(arquivo: File, aba?: RegExp): Promise<Linha[]>
   return linhasDaAba(wb.Sheets[nome]);
 }
 
+/**
+ * Planilha financeira: lê a aba de despesas e a de receitas (pelo nome da aba).
+ * Linhas da aba "Receitas"/"Recebimentos"/"Entradas" viram receita; das abas de despesas/custos, despesa.
+ * Com uma aba só (ou nenhuma reconhecida), lê a primeira e o tipo vem das colunas.
+ */
+export async function lerPlanilhaFinanceira(arquivo: File): Promise<{ linhas: Linha[]; abas: string[] }> {
+  const wb = XLSX.read(await arquivo.arrayBuffer(), { type: 'array', cellDates: true });
+  const ehReceita = (n: string) => /receit|recebiment|faturament|credito|^entradas?$/.test(norm(n).trim());
+  const ehDespesa = (n: string) => /despes|custo|saida|pagament|gasto|apropria|materia|mao de obra|compra|debito/.test(norm(n));
+  const rec = wb.SheetNames.filter(ehReceita);
+  const desp = wb.SheetNames.filter((n) => !ehReceita(n) && ehDespesa(n));
+  const usar: [string, Lancamento['tipo'] | undefined][] =
+    rec.length || desp.length
+      ? [...desp.map((n): [string, Lancamento['tipo']] => [n, 'despesa']), ...rec.map((n): [string, Lancamento['tipo']] => [n, 'receita'])]
+      : [[wb.SheetNames[0], undefined]];
+  // a primeira aba é a principal (ex.: "Plan1" com as despesas): entra sempre, se ainda não entrou
+  if (rec.length && !ehReceita(wb.SheetNames[0]) && !desp.includes(wb.SheetNames[0])) usar.unshift([wb.SheetNames[0], undefined]);
+  const linhas: Linha[] = [];
+  for (const [nome, tipo] of usar) for (const l of linhasDaAba(wb.Sheets[nome])) linhas.push(tipo ? { ...l, __tipo: tipo, __aba: nome } : { ...l, __aba: nome });
+  return { linhas, abas: usar.map(([n]) => n) };
+}
+
 /** Lê as abas "Produção" e "Dias" do RDO (se existirem). */
 export async function lerRdo(arquivo: File): Promise<{ producao: Linha[]; dias: Linha[] }> {
   const wb = XLSX.read(await arquivo.arrayBuffer(), { type: 'array', cellDates: true });
@@ -281,8 +303,13 @@ export function importarFinanceiro(obra: Obra, linhas: Linha[]): ResultadoImport
     const entrada = paraNumero(campo(l, ['entrada', 'receita', 'credito', 'recebido']));
     const saida = paraNumero(campo(l, ['saida', 'despesa', 'debito', 'pago']));
     const tipoTxt = norm(texto(campo(l, ['tipo', 'natureza', 'operacao'])));
+    const tipoAba = (l as Record<string, unknown>).__tipo as Lancamento['tipo'] | undefined;
     let tipo: Lancamento['tipo'];
-    if (entrada && !valor) {
+    if (tipoAba) {
+      // a aba manda: na aba de receitas tudo é receita (valor na coluna Valor, Recebido, Entrada...)
+      tipo = tipoAba;
+      if (!valor) valor = tipoAba === 'receita' ? entrada || paraNumero(campo(l, ['valor recebido', 'valor liquido', 'liquido'])) : saida;
+    } else if (entrada && !valor) {
       valor = entrada;
       tipo = 'receita';
     } else if (saida && !valor) {
@@ -299,6 +326,7 @@ export function importarFinanceiro(obra: Obra, linhas: Linha[]): ResultadoImport
     }
     const catTxt = norm(texto(campo(l, ['categoria', 'centro de custo', 'classificacao', 'grupo'])));
     let categoria: Lancamento['categoria'] = tipo === 'receita' ? 'medicao' : 'outros';
+    if (tipo === 'receita' && /sinal|adiant|entrada/.test(norm(texto(campo(l, ['descricao', 'historico', 'parcela', 'referencia']))))) categoria = 'adiantamento';
     for (const [chave, cat] of MAPA_CATEGORIA) {
       if (catTxt.includes(chave)) {
         categoria = cat;
@@ -307,7 +335,7 @@ export function importarFinanceiro(obra: Obra, linhas: Linha[]): ResultadoImport
     }
     // sem coluna de categoria: tenta pela descrição (decide se o rateio vai para execução ou administração)
     if (tipo === 'despesa' && !catTxt) {
-      const d = norm(texto(campo(l, ['descricao', 'historico', 'discriminacao'])));
+      const d = norm(texto(campo(l, ['descricao', 'historico', 'discriminacao', 'insumo', 'produto', 'material'])));
       if (/andaime|balancim|locacao|aluguel|equipament/.test(d)) categoria = 'equipamento';
       else if (/folha|salario|diaria|mao de obra|encarg|vale transporte|alimentacao/.test(d)) categoria = 'mao_obra_propria';
       else if (/empreit|subcontrat|terceir/.test(d)) categoria = 'terceirizado';
@@ -324,7 +352,7 @@ export function importarFinanceiro(obra: Obra, linhas: Linha[]): ResultadoImport
       tipo,
       itemId: item?.id,
       categoria,
-      descricao: texto(campo(l, ['descricao', 'historico', 'fornecedor', 'favorecido', 'obs'])),
+      descricao: texto(campo(l, ['descricao', 'historico', 'insumo', 'produto', 'material', 'fornecedor', 'favorecido', 'obs'])),
       valor,
     });
   });
@@ -424,14 +452,25 @@ export function baixarModelo(tipo: TipoImportacao) {
       ['20/12/2026', '2.1', 'Impermeabilização da cobertura', 15, 'Início da manta'],
     ],
     financeiro: [
-      ['Data', 'Tipo', 'Etapa', 'Categoria', 'Descrição', 'Valor'],
-      ['05/12/2026', 'Despesa', '1.1', 'Material', 'Tapumes', 4500],
-      ['10/12/2026', 'Despesa', '2.1', 'Terceirizado', 'ImperTec – sinal', 15000],
-      ['15/12/2026', 'Receita', '', 'Medição', 'Medição 01', 30000],
+      ['Data', 'Etapa', 'Categoria', 'Descrição', 'Valor'],
+      ['05/12/2026', '', 'Material', 'Rejunte cinza 5 kg', 450],
+      ['08/12/2026', '', 'Equipamento', 'Locação balancim dezembro', 5000],
+      ['10/12/2026', '2.8', 'Terceirizado', 'Empreiteiro juntas – 1ª quinzena', 3200],
+      ['12/12/2026', '', 'Material', 'Bota, capacete e fardamento', 900],
     ],
   };
   const ws = XLSX.utils.aoa_to_sheet(modelos[tipo]);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Dados');
+  XLSX.utils.book_append_sheet(wb, ws, tipo === 'financeiro' ? 'Despesas' : 'Dados');
+  if (tipo === 'financeiro')
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ['Data', 'Descrição', 'Valor'],
+        ['15/04/2026', 'Sinal', 70000],
+        ['15/12/2026', 'Parcela 01/20', 23150],
+      ]),
+      'Receitas',
+    );
   return salvarArquivo(`modelo-${tipo}.xlsx`, XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer);
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { AnaliseObra } from '../lib/calc';
 import { fmtData, fmtMoeda, fmtPct, hojeISO, uid } from '../lib/format';
-import { importarFinanceiro, paraNumero } from '../lib/importar';
+import { importarFinanceiro, lerPlanilhaFinanceira, paraNumero } from '../lib/importar';
 import type { Lancamento, Obra } from '../lib/types';
 import { CATEGORIAS_DESPESA, CATEGORIAS_RECEITA, ROTULO_CATEGORIA } from '../lib/types';
 import Importador from './Importador';
@@ -84,9 +84,12 @@ export default function Financeiro({ obra, analise: a, atualizar }: Props) {
           </div>
           <Importador
             tipo="financeiro"
-            rotulo="Importar planilha de custos"
-            aoImportar={(linhas) => {
+            rotulo="Importar planilha (despesas e receitas)"
+            aoImportarArquivo={async (arquivo) => {
+              const { linhas, abas } = await lerPlanilhaFinanceira(arquivo);
               const { registros, avisos } = importarFinanceiro(obra, linhas);
+              const nRec = registros.filter((r) => r.tipo === 'receita').length;
+              avisos.unshift(`Abas lidas: ${abas.join(', ')} — ${registros.length - nRec} despesa(s) e ${nRec} receita(s) na planilha.`);
               const chave = (l: Lancamento) => `${l.data}|${l.tipo}|${l.valor.toFixed(2)}|${l.descricao}`;
               const existentes = new Set(obra.lancamentos.map(chave));
               const novos = registros.filter((r) => !existentes.has(chave(r)));
