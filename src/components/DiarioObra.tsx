@@ -73,7 +73,9 @@ export default function DiarioObra({ obra, atualizar }: Props) {
 
   // ---------- Quadro por local e fase ----------
   const [itemQuadro, setItemQuadro] = useState('');
-  const itemQ = obra.itens.find((i) => i.id === itemQuadro) ?? obra.itens.find((i) => (i.locais ?? []).length || (i.fases ?? []).length) ?? obra.itens[0];
+  /** Etapas com quantidade prevista: item zerado na planilha não aparece no diário. */
+  const itensAtivos = obra.itens.filter((i) => i.quantidade > 0);
+  const itemQ = itensAtivos.find((i) => i.id === itemQuadro) ?? itensAtivos.find((i) => (i.locais ?? []).length || (i.fases ?? []).length) ?? itensAtivos[0];
 
   // ---------- Formulário de lançamento (várias etapas no mesmo registro) ----------
   const vazioF = { de: '', ate: hoje, localId: '', prumada: '', pavDe: '', pavAte: '', execucao: false, equipe: '', obs: '' };
@@ -83,7 +85,7 @@ export default function DiarioObra({ obra, atualizar }: Props) {
   const [msgF, setMsgF] = useState('');
   const localF = locais.find((l) => l.id === f.localId);
   /** Etapas que podem ser lançadas no local escolhido (todas, se nenhum local). */
-  const etapasDoLocal = localF ? obra.itens.filter((i) => (i.locais ?? []).includes(localF.id)) : obra.itens;
+  const etapasDoLocal = itensAtivos.filter((i) => !localF || (i.locais ?? []).includes(localF.id));
   const campoEtapa = (id: string) => porEtapa[id] ?? { fase: '', quantidade: '', percentual: '' };
   const mudarEtapa = (id: string, patch: Partial<{ fase: string; quantidade: string; percentual: string }>) =>
     setPorEtapa((x) => ({ ...x, [id]: { ...campoEtapa(id), ...patch } }));
@@ -340,7 +342,7 @@ export default function DiarioObra({ obra, atualizar }: Props) {
               </tr>
             </thead>
             <tbody>
-              {obra.itens.map((i) => {
+              {itensAtivos.map((i) => {
                 const qpl = quantidadePorLocal(obra, i);
                 const exec = quantidadeExecutada(obra, i.id, hoje);
                 const fases = (i.fases ?? []).filter((x) => x.nome);
@@ -416,7 +418,7 @@ export default function DiarioObra({ obra, atualizar }: Props) {
           <label className="campo" style={{ maxWidth: 520, margin: '.4rem 0 .6rem' }}>
             Etapa
             <select id="quadro-etapa" value={itemQ.id} onChange={(e) => setItemQuadro(e.target.value)}>
-              {obra.itens.map((i) => (
+              {itensAtivos.map((i) => (
                 <option key={i.id} value={i.id}>
                   {i.codigo} {i.descricao}
                 </option>

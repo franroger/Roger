@@ -17,7 +17,7 @@ export default function ServicosPorPercentual({ obra, atualizar }: Props) {
   const [valores, setValores] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState('');
 
-  const fora = obra.itens.filter((i) => !vaiNoMapa(obra, i));
+  const fora = obra.itens.filter((i) => i.quantidade > 0 && !vaiNoMapa(obra, i));
   const adm = fora.filter(ehAdministracao);
   const exec = fora.filter((i) => !ehAdministracao(i));
   if (!fora.length) return null;
