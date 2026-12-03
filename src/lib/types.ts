@@ -65,6 +65,21 @@ export interface Lancamento {
   /** Despesa de insumo: quantidade comprada e unidade (para o índice de consumo real). */
   quantidade?: number;
   unidade?: string;
+  /** Lançamento importado: aba e linha da planilha de origem. */
+  origem?: { aba: string; linha: number };
+}
+
+/** Até onde cada aba da planilha financeira já foi computada (para importar só o que é novo). */
+export interface MarcaImportacao {
+  aba: string;
+  /** Linha do Excel do último lançamento já computado. */
+  linha: number;
+  /** Conteúdo dessa linha, para reconhecê-la mesmo que linhas sejam inseridas acima. */
+  assinatura: string;
+  /** Data do último lançamento computado nessa aba. */
+  data?: string;
+  /** Quando foi a importação. */
+  em: string;
 }
 
 export interface Obra {
@@ -98,6 +113,8 @@ export interface Obra {
   apropriacao?: 'automatica' | 'manual';
   /** Regras de insumo: o material só é rateado entre as etapas que o consomem. */
   regrasInsumo?: RegraInsumo[];
+  /** Marcador da última linha importada, por aba da planilha financeira (chave = nome da aba normalizado). */
+  importacoesFinanceiras?: Record<string, MarcaImportacao>;
 }
 
 /** Insumo (palavras da descrição da despesa) → etapas que o consomem. */

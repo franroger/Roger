@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { toISO, uid } from './format';
-import type { Apontamento, CondicaoDia, ItemOrcamento, Lancamento, Medicao, Obra, RegistroDia, TipoExecucao } from './types';
+import type { MarcaImportacao, Apontamento, CondicaoDia, ItemOrcamento, Lancamento, Medicao, Obra, RegistroDia, TipoExecucao } from './types';
 import { apontamentoDeTrecho, ehFachada, fasesDoItem, lerPrumadas } from './producao';
 import { salvarArquivo } from './plataforma';
 
@@ -62,8 +62,9 @@ export function paraData(v: unknown): string {
 
 /** Número da linha no Excel (o SheetJS guarda o índice em __rowNum__). */
 function linhaExcel(l: Linha, k: number): number {
-  const n = (l as { __rowNum__?: number }).__rowNum__;
-  return typeof n === 'number' ? n + 1 : k + 2;
+  const x = l as { __rowNum__?: number; __linha?: number };
+  if (typeof x.__linha === 'number') return x.__linha;
+  return typeof x.__rowNum__ === 'number' ? x.__rowNum__ + 1 : k + 2;
 }
 
 function texto(v: unknown): string {
@@ -101,7 +102,11 @@ export async function lerPlanilhaFinanceira(arquivo: File): Promise<{ linhas: Li
   // a primeira aba é a principal (ex.: "Plan1" com as despesas): entra sempre, se ainda não entrou
   if (rec.length && !ehReceita(wb.SheetNames[0]) && !desp.includes(wb.SheetNames[0])) usar.unshift([wb.SheetNames[0], undefined]);
   const linhas: Linha[] = [];
-  for (const [nome, tipo] of usar) for (const l of linhasDaAba(wb.Sheets[nome])) linhas.push(tipo ? { ...l, __tipo: tipo, __aba: nome } : { ...l, __aba: nome });
+  for (const [nome, tipo] of usar)
+    linhasDaAba(wb.Sheets[nome]).forEach((l, k) => {
+      const base = { ...l, __aba: nome, __linha: linhaExcel(l, k) };
+      linhas.push(tipo ? { ...base, __tipo: tipo } : base);
+    });
   return { linhas, abas: usar.map(([n]) => n) };
 }
 
@@ -359,6 +364,7 @@ export function importarFinanceiro(obra: Obra, linhas: Linha[]): ResultadoImport
       descricao: texto(campo(l, ['descricao', 'historico', 'insumo', 'produto', 'material', 'fornecedor', 'favorecido', 'obs'])),
       valor,
       ...(tipo === 'despesa' && qtd > 0 ? { quantidade: qtd, unidade: texto(campo(l, ['unidade', 'un', 'und', 'unid'])) || undefined } : {}),
+      ...(typeof (l as Record<string, unknown>).__aba === 'string' ? { origem: { aba: String((l as Record<string, unknown>).__aba), linha: linhaExcel(l, k) } } : {}),
     });
   });
   return { registros, avisos };
@@ -479,4 +485,107 @@ export function baixarModelo(tipo: TipoImportacao) {
       'Receitas',
     );
   return salvarArquivo(`modelo-${tipo}.xlsx`, XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer);
+}
+
+// ---------------- Importação incremental da planilha financeira ----------------
+
+/** Conteúdo da linha (sem os campos internos), para reconhecê-la na próxima versão da planilha. */
+export function assinaturaLinha(l: Linha): string {
+  return JSON.stringify(
+    Object.entries(l)
+      .filter(([k]) => !k.startsWith('__'))
+      .map(([k, v]) => [norm(k).trim(), v instanceof Date ? v.toISOString().slice(0, 10) : typeof v === 'string' ? v.trim() : v]),
+  );
+}
+
+const chaveLanc = (l: Lancamento) => `${l.data}|${l.tipo}|${l.valor.toFixed(2)}|${norm(l.descricao).trim()}`;
+
+/** Remove os registros que já existem no aplicativo, contando repetições (duas compras iguais no mesmo dia valem duas). */
+function semRepetir(existentes: Lancamento[], registros: Lancamento[]): { novos: Lancamento[]; repetidos: number } {
+  const cont = new Map<string, number>();
+  for (const l of existentes) cont.set(chaveLanc(l), (cont.get(chaveLanc(l)) ?? 0) + 1);
+  const novos: Lancamento[] = [];
+  for (const r of registros) {
+    const k = chaveLanc(r);
+    const n = cont.get(k) ?? 0;
+    if (n > 0) cont.set(k, n - 1);
+    else novos.push(r);
+  }
+  return { novos, repetidos: registros.length - novos.length };
+}
+
+export interface ResultadoIncremental {
+  novos: Lancamento[];
+  avisos: string[];
+  marcas: Record<string, MarcaImportacao>;
+}
+
+/**
+ * Importa só o que entrou na planilha depois do último lançamento já computado.
+ * Para cada aba guarda a última linha lida (número e conteúdo). Na próxima importação:
+ *  - acha essa linha (no mesmo lugar ou, se inseriram linhas acima, pelo conteúdo) e lê só o que vem depois;
+ *  - se não achar (planilha refeita) ou se for a primeira vez, confere lançamento por lançamento para não duplicar.
+ * Linhas antigas que foram alteradas na planilha não mudam nada no aplicativo: só geram aviso.
+ */
+export function importarFinanceiroIncremental(obra: Obra, linhas: Linha[], hoje: string): ResultadoIncremental {
+  const avisos: string[] = [];
+  const marcasAntes = obra.importacoesFinanceiras ?? {};
+  const marcas: Record<string, MarcaImportacao> = { ...marcasAntes };
+  const porAba = new Map<string, Linha[]>();
+  for (const l of linhas) {
+    const aba = String((l as Record<string, unknown>).__aba ?? '');
+    if (!porAba.has(aba)) porAba.set(aba, []);
+    porAba.get(aba)!.push(l);
+  }
+  const novos: Lancamento[] = [];
+  for (const [aba, ls] of porAba) {
+    const chave = norm(aba).trim();
+    const m = marcasAntes[chave];
+    const jaDaAba = obra.lancamentos.filter((x) => x.origem && norm(x.origem.aba).trim() === chave);
+    let corte = -1;
+    let marcaValida = false;
+    if (m && jaDaAba.length) {
+      corte = ls.findIndex((l) => linhaExcel(l, 0) === m.linha && assinaturaLinha(l) === m.assinatura);
+      if (corte < 0) {
+        for (let i = ls.length - 1; i >= 0; i--)
+          if (assinaturaLinha(ls[i]) === m.assinatura) {
+            corte = i;
+            break;
+          }
+        if (corte >= 0) avisos.push(`${aba}: o último lançamento computado mudou de linha (${m.linha} → ${linhaExcel(ls[corte], corte)}); linhas foram inseridas ou apagadas acima dele.`);
+      }
+      marcaValida = corte >= 0;
+      if (!marcaValida)
+        avisos.push(`${aba}: não achei a linha ${m.linha} do último lançamento computado (${m.data ? m.data.split('-').reverse().join('/') : 'sem data'}) — a linha foi alterada ou apagada. Conferi lançamento por lançamento para não duplicar.`);
+    }
+    const depois = marcaValida ? ls.slice(corte + 1) : ls;
+    const r = importarFinanceiro(obra, depois);
+    avisos.push(...r.avisos.map((a) => `${aba}: ${a}`));
+    if (marcaValida) {
+      novos.push(...r.registros);
+      avisos.unshift(
+        `${aba}: ${corte + 1} linha(s) já computadas até a linha ${linhaExcel(ls[corte], corte)}${m.data ? ` (${m.data.split('-').reverse().join('/')})` : ''}; ${r.registros.length} lançamento(s) novo(s) depois dela.`,
+      );
+      // linhas antigas alteradas depois de computadas: avisa, não mexe
+      const antigas = importarFinanceiro(obra, ls.slice(0, corte + 1)).registros;
+      const mudaram = semRepetir(jaDaAba, antigas).novos;
+      if (mudaram.length)
+        avisos.push(
+          `${aba}: ${mudaram.length} linha(s) já computadas estão diferentes na planilha (linhas ${mudaram
+            .slice(0, 8)
+            .map((x) => x.origem?.linha)
+            .join(', ')}${mudaram.length > 8 ? '…' : ''}). O aplicativo não alterou nada: se foi correção, ajuste o lançamento na lista abaixo.`,
+        );
+    } else {
+      const { novos: n, repetidos } = semRepetir(obra.lancamentos, r.registros);
+      novos.push(...n);
+      avisos.unshift(`${aba}: ${n.length} lançamento(s) novo(s)${repetidos ? `; ${repetidos} já estavam no aplicativo e foram ignorados` : ''}.`);
+    }
+    const ult = ls[ls.length - 1];
+    if (ult) {
+      const datas = [...jaDaAba, ...r.registros].map((x) => x.data).filter(Boolean).sort();
+      marcas[chave] = { aba, linha: linhaExcel(ult, ls.length - 1), assinatura: assinaturaLinha(ult), data: datas[datas.length - 1], em: hoje };
+    }
+  }
+  return { novos, avisos, marcas };
 }

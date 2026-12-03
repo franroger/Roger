@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
-import { importarFinanceiro, lerPlanilhaFinanceira } from './importar';
+import { importarFinanceiro, importarFinanceiroIncremental, lerPlanilhaFinanceira } from './importar';
 import type { Obra } from './types';
 
 const obra = { itens: [], lancamentos: [], medicoes: [] } as unknown as Obra;
@@ -50,3 +50,47 @@ describe('planilha financeira com aba de receitas', () => {
     expect(registros.map((r) => [r.valor, r.quantidade, r.unidade])).toEqual([[90, 20, 'kg'], [75, 3, 'un']]);
   });
 });
+
+describe('planilha atualizada: importa só a partir do último lançamento computado', () => {
+  const cab = ['Data', 'Descrição', 'Quantidade', 'Valor total'];
+  const d1 = [cab, ['01/12/2026', 'Rejunte', 10, 45], ['02/12/2026', 'Silicone', 2, 50], ['02/12/2026', 'Silicone', 2, 50]];
+  const r1 = [['Data', 'Descrição', 'Valor'], ['15/12/2026', 'Parcela 01', 23150]];
+  const importar = async (o: Obra, abas: Record<string, unknown[][]>) => {
+    const { linhas } = await lerPlanilhaFinanceira(arquivo(abas));
+    const r = importarFinanceiroIncremental(o, linhas, '2026-12-20');
+    return { r, obra: { ...o, lancamentos: [...o.lancamentos, ...r.novos], importacoesFinanceiras: r.marcas } as Obra };
+  };
+
+  it('1ª vez traz tudo (inclusive duas compras iguais); 2ª só as linhas novas', async () => {
+    const a = await importar(obra, { Despesas: d1, Receitas: r1 });
+    expect(a.r.novos.length).toBe(4);
+    expect(a.obra.importacoesFinanceiras?.despesas.linha).toBe(4);
+    const b = await importar(a.obra, { Despesas: [...d1, ['05/12/2026', 'Hidrofugante', 18, 900], ['05/12/2026', 'Silicone', 2, 50]], Receitas: [...r1, ['15/01/2027', 'Parcela 02', 23150]] });
+    expect(b.r.novos.map((x) => [x.descricao, x.valor])).toEqual([['Hidrofugante', 900], ['Silicone', 50], ['Parcela 02', 23150]]);
+    const c = await importar(b.obra, { Despesas: [...d1, ['05/12/2026', 'Hidrofugante', 18, 900], ['05/12/2026', 'Silicone', 2, 50]], Receitas: [...r1, ['15/01/2027', 'Parcela 02', 23150]] });
+    expect(c.r.novos.length).toBe(0);
+  });
+
+  it('linha inserida acima e linha antiga corrigida: acha o marcador e só avisa da correção', async () => {
+    const a = await importar(obra, { Despesas: d1 });
+    const nova = [cab, ['01/12/2026', 'Rejunte', 10, 47], ['02/12/2026', 'Silicone', 2, 50], ['02/12/2026', 'Fita crepe', 1, 8], ['02/12/2026', 'Silicone', 2, 50], ['06/12/2026', 'Broxa', 3, 30]];
+    const b = await importar(a.obra, { Despesas: nova });
+    expect(b.r.novos.map((x) => x.descricao)).toEqual(['Broxa']);
+    expect(b.r.avisos.join(' ')).toMatch(/mudou de linha \(4 → 5\)/);
+    expect(b.r.avisos.join(' ')).toMatch(/diferentes na planilha \(linhas 2, 4\)/);
+  });
+
+  it('última linha computada apagada: confere um a um sem duplicar', async () => {
+    const a = await importar(obra, { Despesas: [...d1, ['03/12/2026', 'Broxa', 3, 30]] });
+    const b = await importar(a.obra, { Despesas: [...d1, ['07/12/2026', 'Remox', 5, 200]] });
+    expect(b.r.novos.map((x) => x.descricao)).toEqual(['Remox']);
+    expect(b.r.avisos.join(' ')).toMatch(/não achei a linha 5/);
+  });
+
+  it('sem os lançamentos daquela aba no app (apagados), o marcador é ignorado', async () => {
+    const a = await importar(obra, { Despesas: d1 });
+    const b = await importar({ ...a.obra, lancamentos: [] } as Obra, { Despesas: d1 });
+    expect(b.r.novos.length).toBe(3);
+  });
+});
+
