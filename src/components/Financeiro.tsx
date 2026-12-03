@@ -131,7 +131,7 @@ export default function Financeiro({ obra, analise: a, atualizar }: Props) {
             Etapa da planilha
             <select value={f.itemId} onChange={(e) => setF((x) => ({ ...x, itemId: e.target.value }))}>
               <option value="">— sem etapa / indireto —</option>
-              {obra.itens.map((i) => (
+              {obra.itens.filter((i) => i.quantidade > 0 || i.id === f.itemId).map((i) => (
                 <option key={i.id} value={i.id}>
                   {i.codigo} {i.descricao}
                 </option>
@@ -168,7 +168,7 @@ export default function Financeiro({ obra, analise: a, atualizar }: Props) {
             <select value={filtroItem} onChange={(e) => setFiltroItem(e.target.value)} style={{ width: 'auto', maxWidth: 260 }}>
               <option value="">Todas as etapas</option>
               <option value="_sem">Sem etapa</option>
-              {obra.itens.map((i) => (
+              {obra.itens.filter((i) => i.quantidade > 0 || obra.lancamentos.some((l) => l.itemId === i.id)).map((i) => (
                 <option key={i.id} value={i.id}>
                   {i.codigo} {i.descricao}
                 </option>
@@ -208,7 +208,7 @@ export default function Financeiro({ obra, analise: a, atualizar }: Props) {
                       title="Apropriar a uma etapa"
                     >
                       <option value="">{l.tipo === 'despesa' && obra.apropriacao !== 'manual' ? '— rateio automático —' : '— sem etapa —'}</option>
-                      {obra.itens.map((i) => (
+                      {obra.itens.filter((i) => i.quantidade > 0 || i.id === l.itemId).map((i) => (
                         <option key={i.id} value={i.id}>
                           {i.codigo} {i.descricao}
                         </option>

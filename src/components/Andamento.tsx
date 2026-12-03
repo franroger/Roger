@@ -90,7 +90,7 @@ export default function Andamento({ obra, analise, atualizar }: Props) {
               </tr>
             </thead>
             <tbody>
-              {analise.itens.map((x) => {
+              {analise.itens.filter((x) => x.item.quantidade > 0).map((x) => {
                 const atual = executadoItem(obra, x.item.id, data);
                 return (
                   <tr key={x.item.id}>

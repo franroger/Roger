@@ -211,7 +211,7 @@ export default function Painel({ obra, analise: a, irPara }: { obra: Obra; anali
               </tr>
             </thead>
             <tbody>
-              {a.itens.map((x) => {
+              {a.itens.filter((x) => x.item.quantidade > 0 || x.gasto > 0).map((x) => {
                 const [rot, tom] = SIT[x.situacaoPrazo];
                 return (
                   <tr key={x.item.id}>
