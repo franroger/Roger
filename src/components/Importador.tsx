@@ -6,7 +6,7 @@ const TEXTO: Record<TipoImportacao, string> = {
   orcamento: 'Colunas reconhecidas: Código, Descrição, Unidade, Quantidade, Preço unitário (ou Preço total), Custo unitário (ou Custo total), Execução (Própria / Terceirizada / Mista), Responsável, Início, Fim.',
   andamento: 'Colunas reconhecidas: Data, Código ou Etapa, % Acumulado, Observação. A etapa é localizada pelo código ou pela descrição da planilha orçamentária.',
   financeiro:
-    'Lê a aba de despesas e a aba "Receitas" (ou "Recebimentos"/"Entradas"): o tipo vem do nome da aba. Colunas: Data, Valor, Descrição, Categoria e Etapa (opcionais). Numa aba só, use a coluna Tipo (Despesa/Receita) ou Entrada/Saída. Reimportar a mesma planilha não duplica: lançamentos com mesma data, tipo, valor e descrição são ignorados.',
+    'Lê a aba de despesas e a aba "Receitas" (ou "Recebimentos"/"Entradas"): o tipo vem do nome da aba. Colunas: Data, Valor, Descrição, Categoria e Etapa (opcionais). Para o índice de consumo dos insumos, inclua Quantidade e Unidade (ex.: 100 kg de rejunte). Numa aba só, use a coluna Tipo (Despesa/Receita) ou Entrada/Saída. Reimportar a mesma planilha não duplica: lançamentos com mesma data, tipo, valor e descrição são ignorados.',
 };
 
 /** Botão de importação de planilha Excel/CSV com retorno de avisos. */

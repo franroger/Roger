@@ -11,7 +11,11 @@
  * Sem produção no mês, usa o acumulado medido até o fim do mês; sem nada medido, o cronograma.
  *
  * Regras de insumo: quando a descrição da despesa casa com uma regra (ex.: "cimento" → alvenaria,
- * chapisco, emboço), o rateio é feito só entre as etapas da regra — nunca vai para quem não consome.
+ * chapisco, emboço), o rateio é feito só entre as etapas da regra — nunca vai para quem não consome —
+ * pelo consumo acumulado até a data: quantidade executada de cada etapa × consumo por unidade.
+ * A cada novo lançamento ou nova produção a divisão é refeita (o índice vai se atualizando).
+ * Sem consumo definido, a base é a quantidade executada (mesma unidade) — o índice real sai de
+ * quantidade comprada ÷ quantidade executada (ver indicesInsumo).
  */
 import { executadoItem, planejadoItem, valorVenda, custoPrevisto } from './calc';
 import { uid } from './format';
@@ -19,7 +23,7 @@ import { ehAdministracao } from './producao';
 import type { ItemOrcamento, Lancamento, Obra, RegraInsumo } from './types';
 
 export type GrupoRateio = 'execucao' | 'administracao';
-export type Criterio = 'direta' | 'mes' | 'acumulado' | 'cronograma' | 'pendente';
+export type Criterio = 'direta' | 'regra' | 'consumo' | 'orcado' | 'mes' | 'acumulado' | 'cronograma' | 'pendente';
 
 export const GRUPO_DA_CATEGORIA: Record<string, GrupoRateio> = {
   material: 'execucao',
@@ -33,6 +37,9 @@ export const GRUPO_DA_CATEGORIA: Record<string, GrupoRateio> = {
 
 export const ROTULO_CRITERIO: Record<Criterio, string> = {
   direta: 'Lançada direto na etapa',
+  regra: 'Insumo de uma etapa só',
+  consumo: 'Consumo das etapas executadas até a data',
+  orcado: 'Consumo orçado (etapas ainda não executadas)',
   mes: 'Produção medida no mês',
   acumulado: 'Medido acumulado até o mês',
   cronograma: 'Previsto no cronograma do mês',
@@ -97,6 +104,32 @@ export function baseDoMes(obra: Obra, mes: string, grupo: GrupoRateio | 'regra',
   return tentar(doGrupo) ?? (etapas ? null : tentar(todos)) ?? { mes, grupo, criterio: 'pendente', pesos: new Map() };
 }
 
+/**
+ * Base de uma regra de insumo: consumo acumulado até a data nas etapas da regra.
+ * Uma etapa só: vai inteiro para ela. Sem execução ainda: consumo orçado (quantidade da planilha × consumo).
+ */
+export function baseDaRegra(obra: Obra, regra: RegraInsumo, data: string): { criterio: Criterio; pesos: Map<string, number> } {
+  const itens = obra.itens.filter((i) => regra.etapas.includes(i.id) && (i.quantidade > 0 || ehAdministracao(i)));
+  if (itens.length === 1) return { criterio: 'regra', pesos: new Map([[itens[0].id, 1]]) };
+  const coef = regra.coeficientes ?? {};
+  const temCoef = itens.some((i) => (coef[i.id] ?? 0) > 0);
+  const mesmaUnidade = new Set(itens.map((i) => unidadeNorm(i.unidade))).size === 1;
+  // fator por unidade da etapa: consumo definido; sem consumo, a própria quantidade (mesma unidade) ou o preço
+  const fator = (i: ItemOrcamento) => (temCoef ? (coef[i.id] ?? 0) : mesmaUnidade ? 1 : i.precoUnitario || i.custoUnitario);
+  const calc = (f: (i: ItemOrcamento) => number) => {
+    const m = new Map<string, number>();
+    for (const i of itens) {
+      const v = f(i) * fator(i);
+      if (v > 1e-9) m.set(i.id, v);
+    }
+    return m;
+  };
+  const exec = calc((i) => (executadoItem(obra, i.id, data) / 100) * i.quantidade);
+  if (exec.size) return { criterio: 'consumo', pesos: exec };
+  const orc = calc((i) => i.quantidade);
+  return orc.size ? { criterio: 'orcado', pesos: orc } : { criterio: 'pendente', pesos: new Map() };
+}
+
 const cache = new WeakMap<Obra, Map<string, Apropriacao[]>>();
 
 /** Apropriação de todas as despesas até a data (diretas + rateadas). */
@@ -122,9 +155,9 @@ export function apropriarDespesas(obra: Obra, data: string): Apropriacao[] {
     const grupo = GRUPO_DA_CATEGORIA[l.categoria] ?? 'execucao';
     const regra = regraDoLancamento(obra, l);
     const mes = l.data.slice(0, 7);
-    const chave = regra ? `${mes}|r:${regra.id}` : `${mes}|${grupo}`;
+    const chave = regra ? `r:${regra.id}` : `${mes}|${grupo}`;
     let b = bases.get(chave);
-    if (!b) bases.set(chave, (b = regra ? baseDoMes(obra, mes, 'regra', regra.etapas, regra.coeficientes) : baseDoMes(obra, mes, grupo)));
+    if (!b) bases.set(chave, (b = regra ? { mes, grupo: 'regra', ...baseDaRegra(obra, regra, data) } : baseDoMes(obra, mes, grupo)));
     const total = [...b.pesos.values()].reduce((s, v) => s + v, 0);
     const partes = new Map<string, number>();
     if (total > 0) for (const [id, v] of b.pesos) partes.set(id, (l.valor * v) / total);
@@ -233,6 +266,15 @@ export const INSUMOS: Record<string, { nome: string; palavras: string; unidade: 
   cacamba: { nome: 'Caçamba de entulho', palavras: 'cacamba*, entulho', unidade: 'm³' },
   martelete: { nome: 'Martelete / rompedor (locação)', palavras: 'martelete, rompedor, marreta eletrica', unidade: 'h' },
   lavadora: { nome: 'Lavadora de alta pressão (locação)', palavras: 'lavadora, hidrojateadora, jateadora, wap', unidade: 'h' },
+  // ferramentas e materiais de consumo
+  bucha: { nome: 'Bucha / escova de limpeza', palavras: 'bucha de limpeza, buchas de limpeza, bucha, buchas, escova, escovas', unidade: 'un' },
+  tela: { nome: 'Tela galvanizada / de reforço', palavras: 'tela galvanizada, tela, telas', unidade: 'm²' },
+  graute: { nome: 'Graute', palavras: 'graute, graut, grout', unidade: 'kg' },
+  desempenadeira: { nome: 'Desempenadeira de aço', palavras: 'desempenadeira*, desempeno', unidade: 'un' },
+  esmerilhadeira: { nome: 'Esmerilhadeira', palavras: 'esmerilhadeira*, lixadeira angular', unidade: 'un' },
+  disco: { nome: 'Disco de corte', palavras: 'disco, discos, disco de corte, disco diamantado', unidade: 'un' },
+  pistola: { nome: 'Pistola aplicadora', palavras: 'pistola, pistolas, aplicador de silicone', unidade: 'un' },
+  broxa: { nome: 'Broxa / trincha / rolo', palavras: 'broxa, broxas, trincha, trinchas, rolo, rolos', unidade: 'un' },
   // proteção do trabalhador
   altura: { nome: 'Trabalho em altura (corda, cinto, talabarte)', palavras: 'corda, cinto, cinto paraquedista, talabarte*, trava quedas, travaquedas, mosquetao, mosquetoes, linha de vida', unidade: '' },
   epi: { nome: 'EPI e fardamento', palavras: 'epi, bota*, botina*, capacete*, fardamento*, farda*, uniforme*, camisa*, calca, calcas, luvas, luva de raspa, luva de vaqueta, luva nitrilica, luva latex, oculos, protetor auricular, abafador, mascara*, respirador*', unidade: '' },
@@ -254,25 +296,25 @@ const ITEM_PROPRIO_DO_EQUIPAMENTO: Record<string, RegExp> = {
  */
 export const COMPOSICOES: { servico: RegExp; nao?: RegExp; unidade: string; consumo: Record<string, number> }[] = [
   // andaime: m² de fachada ocupados por unidade do serviço (serviços em metro ocupam ~0,3 m² por m)
-  { servico: /remocao de rejunt|raspagem de rejunt/, unidade: 'm2', consumo: { andaime: 1 } },
+  { servico: /remocao de rejunt|raspagem de rejunt/, unidade: 'm2', consumo: { esmerilhadeira: 0.002, disco: 0.02, andaime: 1 } },
   { servico: /demolic|remoc|retirada|apicoamento/, unidade: 'm2', consumo: { cacamba: 0.03, martelete: 0.1, andaime: 1 } },
-  { servico: /jato de alta|hidrojat|lavagem/, unidade: 'm2', consumo: { lavadora: 0.03, andaime: 1 } },
+  { servico: /jato de alta|hidrojat|lavagem/, unidade: 'm2', consumo: { lavadora: 0.03, bucha: 0.005, andaime: 1 } },
   { servico: /ensaio|percuss/, unidade: '', consumo: {} },
   { servico: /chapisco/, unidade: 'm2', consumo: { cimento: 2.0, areia: 0.005, betoneira: 0.01, andaime: 1 } },
-  { servico: /(emboco|reboco|massa unica).*\bcal\b.*areia|\bcal\b.*areia.*(emboco|reboco)/, nao: /cimento/, unidade: 'm2', consumo: { cal: 5.0, areia: 0.025, betoneira: 0.03, andaime: 1 } },
+  { servico: /(emboco|reboco|massa unica).*\bcal\b.*areia|\bcal\b.*areia.*(emboco|reboco)/, nao: /cimento/, unidade: 'm2', consumo: { cimento: 4.0, cal: 5.0, areia: 0.025, betoneira: 0.03, andaime: 1 } },
   { servico: /emboco|reboco|massa unica/, unidade: 'm2', consumo: { cimento: 4.0, cal: 3.5, areia: 0.028, betoneira: 0.03, andaime: 1 } },
-  { servico: /regulariza.*(ac ?i|colante|industrializad)/, unidade: 'm2', consumo: { colante: 8.0, andaime: 1 } },
+  { servico: /regulariza.*(ac ?i|colante|industrializad)/, unidade: 'm2', consumo: { colante: 8.0, desempenadeira: 0.005, andaime: 1 } },
   { servico: /regulariza|contrapiso/, unidade: 'm2', consumo: { cimento: 12.0, areia: 0.035, betoneira: 0.04 } },
   { servico: /alvenaria/, unidade: 'm2', consumo: { bloco: 13.5, cimento: 2.2, cal: 1.8, areia: 0.012, betoneira: 0.02, andaime: 1 } },
   { servico: /rejunt/, unidade: 'm2', consumo: { rejunte: 0.8, andaime: 1 } }, // antes de cerâmica: "repasse de rejunte em revestimento cerâmico"
   { servico: /assentamento|revestimento ceramico|ceramica|pastilha|porcelanato|azulejo/, unidade: 'm2', consumo: { ceramica: 1.1, colante: 5.0, rejunte: 0.8, andaime: 1 } },
   { servico: /junta/, unidade: 'm', consumo: { mastique: 0.08, delimitador: 1.05, andaime: 0.3 } },
-  { servico: /silicone|vedacao de esquadria/, unidade: 'm', consumo: { silicone: 0.04, andaime: 0.3 } },
-  { servico: /trinca|fissura/, unidade: 'm', consumo: { epoxi: 0.3, andaime: 0.3 } },
-  { servico: /hidrofug|silano|siloxano/, unidade: 'm2', consumo: { hidrofugante: 0.4, andaime: 1 } },
+  { servico: /silicone|vedacao de esquadria/, unidade: 'm', consumo: { silicone: 0.04, pistola: 0.005, andaime: 0.3 } },
+  { servico: /trinca|fissura/, unidade: 'm', consumo: { tela: 0.3, graute: 3.0, epoxi: 0.3, andaime: 0.3 } },
+  { servico: /hidrofug|silano|siloxano/, unidade: 'm2', consumo: { hidrofugante: 0.4, broxa: 0.01, andaime: 1 } },
   { servico: /textura/, unidade: 'm2', consumo: { textura: 1.5, selador: 0.1, andaime: 1 } },
   { servico: /massa corrida|emassamento/, unidade: 'm2', consumo: { massa: 1.0 } },
-  { servico: /pintura/, unidade: 'm2', consumo: { tinta: 0.3, selador: 0.1, andaime: 1 } },
+  { servico: /pintura/, unidade: 'm2', consumo: { tinta: 0.3, selador: 0.1, broxa: 0.01, andaime: 1 } },
   { servico: /impermeabiliz.*manta|manta asfalt/, unidade: 'm2', consumo: { manta: 1.15, primer: 0.4 } },
   { servico: /limpeza.*(remox|acid|quimic)/, unidade: 'm2', consumo: { limpador: 0.15, andaime: 1 } },
   { servico: /concreto usinado|lancamento de concreto|concretagem/, unidade: 'm3', consumo: { concreto: 1.05, bomba: 0.08, vibrador: 0.15 } },
@@ -340,4 +382,56 @@ export function despesasSemRegra(obra: Obra, data: string) {
     grupos.set(palavra, g);
   }
   return [...grupos.values()].sort((x, y) => y.valor - x.valor);
+}
+
+/* ------------------------------------------------------------------ */
+/* Índice de consumo real                                                */
+/* ------------------------------------------------------------------ */
+
+export interface IndiceInsumo {
+  regra: RegraInsumo;
+  valorComprado: number;
+  /** Quantidade comprada (só despesas com quantidade informada). */
+  qtdComprada: number;
+  lancamentos: number;
+  comQuantidade: number;
+  /** Por etapa: quantidade executada até a data e consumo de referência. */
+  etapas: { item: ItemOrcamento; executado: number; coef?: number }[];
+  /** Consumo teórico = Σ executado × consumo de referência. */
+  consumoTeorico: number;
+  /** Índice real por unidade executada (só com uma etapa, ou várias na mesma unidade sem consumo definido). */
+  indiceReal?: number;
+  /** Comprado ÷ teórico (1,10 = 10% acima da referência: perda, estoque ou consumo maior). */
+  fatorReal?: number;
+  /** R$ do insumo por unidade executada. */
+  custoPorUnidade?: number;
+}
+
+/** Comprado × executado de cada insumo até a data: o índice real que vai se atualizando a cada lançamento. */
+export function indicesInsumo(obra: Obra, data: string): IndiceInsumo[] {
+  const ap = apropriarDespesas(obra, data);
+  return (obra.regrasInsumo ?? []).map((regra) => {
+    const desp = ap.filter((a) => a.regra?.id === regra.id).map((a) => a.lancamento);
+    const comQtd = desp.filter((l) => (l.quantidade ?? 0) > 0);
+    const etapas = obra.itens
+      .filter((i) => regra.etapas.includes(i.id))
+      .map((item) => ({ item, executado: (executadoItem(obra, item.id, data) / 100) * item.quantidade, coef: regra.coeficientes?.[item.id] }));
+    const consumoTeorico = etapas.reduce((s, e) => s + e.executado * (e.coef ?? 0), 0);
+    const qtdComprada = comQtd.reduce((s, l) => s + (l.quantidade ?? 0), 0);
+    const valorComprado = desp.reduce((s, l) => s + l.valor, 0);
+    const execTotal = etapas.reduce((s, e) => s + e.executado, 0);
+    const mesmaUn = new Set(etapas.map((e) => unidadeNorm(e.item.unidade))).size === 1;
+    return {
+      regra,
+      valorComprado,
+      qtdComprada,
+      lancamentos: desp.length,
+      comQuantidade: comQtd.length,
+      etapas,
+      consumoTeorico,
+      indiceReal: qtdComprada > 0 && execTotal > 0 && mesmaUn ? qtdComprada / execTotal : undefined,
+      fatorReal: qtdComprada > 0 && consumoTeorico > 0 ? qtdComprada / consumoTeorico : undefined,
+      custoPorUnidade: valorComprado > 0 && execTotal > 0 && mesmaUn ? valorComprado / execTotal : undefined,
+    };
+  });
 }

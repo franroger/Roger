@@ -299,7 +299,7 @@ export function importarFinanceiro(obra: Obra, linhas: Linha[]): ResultadoImport
   const registros: Lancamento[] = [];
   linhas.forEach((l, k) => {
     const data = paraData(campo(l, ['data', 'vencimento', 'pagamento', 'dia']));
-    let valor = paraNumero(campo(l, ['valor', 'montante', 'total']));
+    let valor = paraNumero(campo(l, ['valor total', 'vl total', 'vlr total', 'valor', 'montante', 'total']));
     const entrada = paraNumero(campo(l, ['entrada', 'receita', 'credito', 'recebido']));
     const saida = paraNumero(campo(l, ['saida', 'despesa', 'debito', 'pago']));
     const tipoTxt = norm(texto(campo(l, ['tipo', 'natureza', 'operacao'])));
@@ -318,6 +318,10 @@ export function importarFinanceiro(obra: Obra, linhas: Linha[]): ResultadoImport
     } else if (tipoTxt.includes('rec') || tipoTxt.includes('entr') || tipoTxt.includes('cred')) tipo = 'receita';
     else if (tipoTxt.includes('desp') || tipoTxt.includes('said') || tipoTxt.includes('deb') || tipoTxt.includes('cust')) tipo = 'despesa';
     else tipo = 'despesa';
+    // insumo: quantidade comprada e unidade (para o índice de consumo real); valor = qtd × unitário se faltar o total
+    const qtd = paraNumero(campo(l, ['quantidade', 'qtd', 'qtde', 'quant']));
+    const unit = paraNumero(campo(l, ['valor unitario', 'preco unitario', 'vl unitario', 'vlr unitario', 'unitario', 'preco']));
+    if (tipo === 'despesa' && qtd > 0 && unit > 0 && (!valor || Math.abs(valor - unit) < 0.005)) valor = qtd * unit;
     valor = Math.abs(valor);
     if (!valor) return;
     if (!data) {
@@ -354,6 +358,7 @@ export function importarFinanceiro(obra: Obra, linhas: Linha[]): ResultadoImport
       categoria,
       descricao: texto(campo(l, ['descricao', 'historico', 'insumo', 'produto', 'material', 'fornecedor', 'favorecido', 'obs'])),
       valor,
+      ...(tipo === 'despesa' && qtd > 0 ? { quantidade: qtd, unidade: texto(campo(l, ['unidade', 'un', 'und', 'unid'])) || undefined } : {}),
     });
   });
   return { registros, avisos };
@@ -452,11 +457,12 @@ export function baixarModelo(tipo: TipoImportacao) {
       ['20/12/2026', '2.1', 'Impermeabilização da cobertura', 15, 'Início da manta'],
     ],
     financeiro: [
-      ['Data', 'Etapa', 'Categoria', 'Descrição', 'Valor'],
-      ['05/12/2026', '', 'Material', 'Rejunte cinza 5 kg', 450],
-      ['08/12/2026', '', 'Equipamento', 'Locação balancim dezembro', 5000],
-      ['10/12/2026', '2.8', 'Terceirizado', 'Empreiteiro juntas – 1ª quinzena', 3200],
-      ['12/12/2026', '', 'Material', 'Bota, capacete e fardamento', 900],
+      ['Data', 'Etapa', 'Categoria', 'Descrição', 'Quantidade', 'Unidade', 'Valor'],
+      ['05/12/2026', '', 'Material', 'Rejunte cinza', 100, 'kg', 450],
+      ['06/12/2026', '', 'Material', 'Hidrofugante silano-siloxano', 36, 'L', 1980],
+      ['08/12/2026', '', 'Equipamento', 'Locação balancim dezembro', 6, 'un', 5000],
+      ['10/12/2026', '2.8', 'Terceirizado', 'Empreiteiro juntas – 1ª quinzena', '', '', 3200],
+      ['12/12/2026', '', 'Material', 'Bota, capacete e fardamento', '', '', 900],
     ],
   };
   const ws = XLSX.utils.aoa_to_sheet(modelos[tipo]);

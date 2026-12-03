@@ -36,4 +36,17 @@ describe('planilha financeira com aba de receitas', () => {
     const { registros } = importarFinanceiro(obra, linhas);
     expect(registros.map((r) => [r.tipo, r.valor])).toEqual([['despesa', 40], ['despesa', 300], ['receita', 23150]]);
   });
+
+  it('quantidade comprada, valor unitário e valor total', async () => {
+    const f = arquivo({
+      Despesas: [
+        ['Data', 'Descrição', 'Quantidade', 'Unidade', 'Valor unitário', 'Valor total'],
+        ['05/12/2026', 'Rejunte', 20, 'kg', 4.5, 90],
+        ['06/12/2026', 'Silicone', 3, 'un', 25, ''],
+      ],
+    });
+    const { linhas } = await lerPlanilhaFinanceira(f);
+    const { registros } = importarFinanceiro(obra, linhas);
+    expect(registros.map((r) => [r.valor, r.quantidade, r.unidade])).toEqual([[90, 20, 'kg'], [75, 3, 'un']]);
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apropriarDespesas, casaPalavra, custoPorEtapa, despesasSemRegra, regrasSugeridas } from './apropriacao';
+import { apropriarDespesas, casaPalavra, custoPorEtapa, despesasSemRegra, indicesInsumo, regrasSugeridas } from './apropriacao';
 import { analisarObra } from './calc';
 import type { ItemOrcamento, Lancamento, Obra } from './types';
 
@@ -94,7 +94,7 @@ describe('regras de insumo (composições)', () => {
     expect(tin.partes.size).toBe(1);
   });
 
-  it('composições da fachada: remoção de rejunte não consome; emboço de cal e areia não leva cimento', () => {
+  it('composições da fachada: remoção de rejunte não consome rejunte; emboço leva cimento e areia', () => {
     const o: Obra = {
       ...base(),
       itens: [
@@ -109,7 +109,8 @@ describe('regras de insumo (composições)', () => {
     const r = regrasSugeridas(o);
     const de = (nome: string) => r.find((x) => x.nome === nome)?.etapas.sort();
     expect(de('Rejunte')).toEqual(['as', 'r2']);
-    expect(de('Cimento')).toBeUndefined();
+    expect(de('Cimento')).toEqual(['em']);
+    expect(de('Disco de corte')).toEqual(['r1']);
     expect(de('Cal hidratada')).toEqual(['em']);
     expect(de('Argamassa colante / industrializada')).toEqual(['as', 'rg']);
     expect(de('Mastique / selante PU')).toEqual(['jt']);
@@ -205,5 +206,53 @@ describe('EPI e trabalho em altura', () => {
     expect(epi.partes.get('jt')).toBeCloseTo(150);
     expect([...alt.partes.keys()]).toEqual(['and']);
     expect([...cord.partes.keys()]).toEqual(['jt']); // cordão (delimitador) não é corda
+  });
+});
+
+describe('consumo acumulado e índice real', () => {
+  const villa = (): Obra => ({
+    ...base(),
+    itens: [
+      item('as', '2.7', 167, { descricao: 'Assentamento de cerâmica esmaltada 10x10', quantidade: 100 }),
+      item('rj', '2.10', 21, { descricao: 'Repasse de rejunte em revestimento cerâmico', quantidade: 3000 }),
+      item('hd', '2.13', 7.4, { descricao: 'Pintura hidrofugante silano-siloxano, 02 demãos', quantidade: 3000 }),
+    ],
+    medicoes: [],
+  });
+
+  it('rejunte comprado é dividido pelo consumo acumulado e a divisão se atualiza com a produção', () => {
+    const o = villa();
+    o.regrasInsumo = regrasSugeridas(o);
+    o.lancamentos = [{ ...desp('r', '2026-02-10', 1000, 'material'), descricao: 'Rejunte cinza', quantidade: 200, unidade: 'kg' }];
+    // nada executado: vai pelo consumo orçado (100 × 0,8 e 3000 × 0,8)
+    let a = apropriarDespesas(o, '2026-02-28')[0];
+    expect(a.criterio).toBe('orcado');
+    expect(a.partes.get('as')).toBeCloseTo(1000 * (80 / 2480));
+    // março: só o repasse de rejunte andou → todo o rejunte comprado vai para ele
+    const o2 = { ...o, medicoes: [{ id: 'm', data: '2026-03-15', itemId: 'rj', percentual: 10 }] };
+    a = apropriarDespesas(o2, '2026-03-31')[0];
+    expect(a.criterio).toBe('consumo');
+    expect(a.partes.get('rj')).toBeCloseTo(1000);
+    // abril: a cerâmica também andou → a divisão é refeita pelo acumulado
+    const o3 = { ...o2, medicoes: [...o2.medicoes, { id: 'm2', data: '2026-04-10', itemId: 'as', percentual: 50 }] };
+    a = apropriarDespesas(o3, '2026-04-30')[0];
+    // rj 300 m² × 0,8 = 240 kg · as 50 m² × 0,8 = 40 kg
+    expect(a.partes.get('rj')).toBeCloseTo(1000 * (240 / 280));
+    expect(a.partes.get('as')).toBeCloseTo(1000 * (40 / 280));
+  });
+
+  it('índice real = quantidade comprada ÷ quantidade executada', () => {
+    const o = villa();
+    o.regrasInsumo = regrasSugeridas(o);
+    o.medicoes = [{ id: 'm', data: '2026-03-15', itemId: 'hd', percentual: 10 }]; // 300 m²
+    o.lancamentos = [
+      { ...desp('h1', '2026-03-01', 1100, 'material'), descricao: 'Hidrofugante silano-siloxano', quantidade: 72, unidade: 'L' },
+      { ...desp('h2', '2026-03-20', 1100, 'material'), descricao: 'Hidrofugante silano-siloxano', quantidade: 72, unidade: 'L' },
+    ];
+    const ind = indicesInsumo(o, '2026-03-31').find((x) => x.regra.nome === 'Hidrofugante')!;
+    expect(ind.qtdComprada).toBe(144);
+    expect(ind.indiceReal).toBeCloseTo(144 / 300); // 0,48 L/m² contra 0,4 de referência
+    expect(ind.fatorReal).toBeCloseTo(144 / 120);
+    expect(ind.custoPorUnidade).toBeCloseTo(2200 / 300);
   });
 });

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { despesasSemRegra, regrasSugeridas } from '../lib/apropriacao';
-import { fmtMoeda, uid } from '../lib/format';
+import { despesasSemRegra, indicesInsumo, regrasSugeridas } from '../lib/apropriacao';
+import { fmtMoeda, fmtNum, uid } from '../lib/format';
 import { ehAdministracao } from '../lib/producao';
 import type { Obra, RegraInsumo } from '../lib/types';
 import { BotaoConfirmar } from './ui';
@@ -15,6 +15,8 @@ export default function RegrasInsumo({ obra, data, atualizar }: Props) {
   const semRegra = despesasSemRegra(obra, data);
   const etapasExec = obra.itens.filter((i) => !ehAdministracao(i) && i.quantidade > 0);
   const item = (id: string) => obra.itens.find((i) => i.id === id);
+  const indices = new Map(indicesInsumo(obra, data).map((x) => [x.regra.id, x]));
+  const n = (v: number, d = 2) => fmtNum(Number(v.toFixed(d)));
 
   const mudar = (id: string, fn: (r: RegraInsumo) => RegraInsumo) =>
     atualizar((o) => ({ ...o, regrasInsumo: (o.regrasInsumo ?? []).map((r) => (r.id === id ? fn(r) : r)) }));
@@ -75,6 +77,7 @@ export default function RegrasInsumo({ obra, data, atualizar }: Props) {
                     <th>Insumo</th>
                     <th title="Separe por vírgula; termine com * para aceitar o começo da palavra">Palavras na descrição da despesa (separe por vírgula)</th>
                     <th>Etapas que consomem (consumo por unidade da etapa)</th>
+                    <th title="Comprado do insumo até hoje × quantidade executada das etapas">Real até hoje</th>
                     <th></th>
                   </tr>
                 </thead>
@@ -158,6 +161,65 @@ export default function RegrasInsumo({ obra, data, atualizar }: Props) {
                               </option>
                             ))}
                         </select>
+                      </td>
+                      <td className="peq" style={{ minWidth: 190 }}>
+                        {(() => {
+                          const ix = indices.get(r.id);
+                          if (!ix || !ix.lancamentos) return <span className="muted">Nenhuma compra lançada.</span>;
+                          const unica = ix.etapas.length === 1 ? ix.etapas[0] : undefined;
+                          const un = r.unidade || ix.etapas[0]?.item.unidade ? `${r.unidade || '?'}/${ix.etapas[0]?.item.unidade ?? ''}` : '';
+                          return (
+                            <>
+                              <div>
+                                Comprado: <b>{fmtMoeda(ix.valorComprado)}</b> ({ix.lancamentos} lanç.)
+                                {ix.qtdComprada > 0 && (
+                                  <>
+                                    {' '}
+                                    · {n(ix.qtdComprada)} {r.unidade}
+                                  </>
+                                )}
+                              </div>
+                              <div>
+                                Executado: {ix.etapas.map((e) => `${e.item.codigo} ${n(e.executado, 1)} ${e.item.unidade}`).join(' · ')}
+                              </div>
+                              {ix.indiceReal !== undefined ? (
+                                <div>
+                                  Índice real: <b>{n(ix.indiceReal, 3)}</b> {un}
+                                  {ix.fatorReal !== undefined && (
+                                    <span className={ix.fatorReal > 1.1 ? 'neg' : ix.fatorReal < 0.9 ? 'pos' : ''}>
+                                      {' '}
+                                      ({ix.fatorReal >= 1 ? '+' : ''}
+                                      {n((ix.fatorReal - 1) * 100, 0)}% da referência)
+                                    </span>
+                                  )}
+                                  {unica && (
+                                    <button
+                                      className="btn sec mini"
+                                      style={{ marginLeft: '.3rem' }}
+                                      title="Passa a usar o índice real como consumo desta etapa"
+                                      onClick={() => mudar(r.id, (x) => ({ ...x, coeficientes: { ...(x.coeficientes ?? {}), [unica.item.id]: Number(ix.indiceReal!.toFixed(4)) } }))}
+                                    >
+                                      usar
+                                    </button>
+                                  )}
+                                </div>
+                              ) : ix.fatorReal !== undefined ? (
+                                <div>
+                                  Comprado ÷ consumo de referência: <b className={ix.fatorReal > 1.1 ? 'neg' : ''}>{n(ix.fatorReal, 2)}×</b>
+                                </div>
+                              ) : ix.comQuantidade === 0 ? (
+                                <div className="muted">Sem quantidade na planilha de custos: informe Quantidade e Unidade para calcular o índice.</div>
+                              ) : (
+                                <div className="muted">Índice sai quando houver produção executada.</div>
+                              )}
+                              {ix.custoPorUnidade !== undefined && (
+                                <div className="muted">
+                                  {fmtMoeda(ix.custoPorUnidade)} por {ix.etapas[0]?.item.unidade} executado
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                       </td>
                       <td>
                         <BotaoConfirmar className="btn perigo mini" confirmar="Excluir?" aoConfirmar={() => atualizar((o) => ({ ...o, regrasInsumo: (o.regrasInsumo ?? []).filter((x) => x.id !== r.id) }))}>

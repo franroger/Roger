@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { GRUPO_DA_CATEGORIA, ROTULO_CRITERIO, apropriacaoAtiva, baseDoMes, resumoMensal } from '../lib/apropriacao';
+import { GRUPO_DA_CATEGORIA, ROTULO_CRITERIO, apropriacaoAtiva, baseDaRegra, baseDoMes, resumoMensal } from '../lib/apropriacao';
 import type { AnaliseObra } from '../lib/calc';
 import { fmtMoeda, fmtPct } from '../lib/format';
 import { ROTULO_CATEGORIA, type Obra } from '../lib/types';
@@ -83,10 +83,10 @@ export default function ApropriacaoCard({ obra, analise: a, atualizar }: Props) 
               Mês sem produção medida: usa o <b>acumulado medido até o mês</b>. Nada medido ainda: usa o <b>previsto no cronograma</b> do mês.
             </li>
             <li>
-              <b>Insumos por etapa:</b> quando a descrição da despesa casa com um insumo da tabela de composições (cimento, rejunte, tinta, aluguel de
-              bomba, andaime…), ela vai <b>só para as etapas que consomem aquele insumo</b>, na proporção do consumo: quantidade executada no mês × consumo
-              por unidade (ex.: cimento 2,0 kg/m² no chapisco e 4,0 kg/m² no emboço). Equipamento com item próprio na planilha (ex.: aluguel de andaime)
-              vai para esse item.
+              <b>Insumos por etapa:</b> quando a descrição da despesa casa com um insumo da tabela de composições (rejunte, hidrofugante, silicone,
+              aluguel de balancim…), ela vai <b>só para as etapas que consomem aquele insumo</b>. Tudo o que foi comprado do insumo até hoje é dividido pelo
+              consumo acumulado: quantidade executada de cada etapa × consumo por unidade (ex.: rejunte 0,8 kg/m²). A cada nova compra ou nova produção a
+              divisão é refeita. Antes de qualquer execução, vale o consumo orçado. Insumo de uma etapa só vai inteiro para ela.
             </li>
             <li>
               Despesa com etapa escolhida (na planilha ou na lista abaixo) <b>não é rateada</b>: vai inteira para aquela etapa.
@@ -182,7 +182,7 @@ export default function ApropriacaoCard({ obra, analise: a, atualizar }: Props) 
                 </thead>
                 <tbody>
                   {meses.map((m) => {
-                    const b = m.regra ? baseDoMes(obra, m.mes, 'regra', m.regra.etapas, m.regra.coeficientes) : baseDoMes(obra, m.mes, m.grupo);
+                    const b = m.regra ? baseDaRegra(obra, m.regra, a.data) : baseDoMes(obra, m.mes, m.grupo);
                     const tb = [...b.pesos.values()].reduce((s, v) => s + v, 0);
                     const maiores = [...b.pesos.entries()].sort((x, y) => y[1] - x[1]).slice(0, 4);
                     return (

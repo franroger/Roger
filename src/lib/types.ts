@@ -62,6 +62,9 @@ export interface Lancamento {
   valor: number;
   /** Receita: parcela do cronograma de recebimentos que este recebimento quita. */
   parcelaId?: string;
+  /** Despesa de insumo: quantidade comprada e unidade (para o índice de consumo real). */
+  quantidade?: number;
+  unidade?: string;
 }
 
 export interface Obra {
