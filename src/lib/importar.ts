@@ -305,6 +305,16 @@ export function importarFinanceiro(obra: Obra, linhas: Linha[]): ResultadoImport
         break;
       }
     }
+    // sem coluna de categoria: tenta pela descrição (decide se o rateio vai para execução ou administração)
+    if (tipo === 'despesa' && !catTxt) {
+      const d = norm(texto(campo(l, ['descricao', 'historico', 'discriminacao'])));
+      if (/andaime|balancim|locacao|aluguel|equipament/.test(d)) categoria = 'equipamento';
+      else if (/folha|salario|diaria|mao de obra|encarg|vale transporte|alimentacao/.test(d)) categoria = 'mao_obra_propria';
+      else if (/empreit|subcontrat|terceir/.test(d)) categoria = 'terceirizado';
+      else if (/imposto|iss\b|inss|taxa|art\b/.test(d)) categoria = 'impostos';
+      else if (/administra|escritorio|combustivel|telefone/.test(d)) categoria = 'administrativo';
+      else if (d) categoria = 'material';
+    }
     const refEtapa = campo(l, ['etapa', 'codigo', 'item', 'servico']);
     const item = acharItem(obra, refEtapa);
     if (texto(refEtapa) && !item) avisos.push(`Linha ${linhaExcel(l, k)}: etapa "${texto(refEtapa)}" não encontrada — lançado sem etapa.`);

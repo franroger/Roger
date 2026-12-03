@@ -80,3 +80,12 @@ Na aba **Diário de obra**, o botão **Importar RDO do Mais Controle** lê os re
 ## Tecnologia
 
 React + TypeScript + Vite, Recharts (gráficos), SheetJS (leitura de Excel), Vitest (testes).
+
+## Apropriação automática de despesas
+
+Despesas lançadas **sem etapa** (como vêm da planilha de custos) são rateadas entre as etapas pelo valor que cada uma
+produziu no mês da despesa — o que pode entrar na medição (avanço físico do mês × valor de venda).
+Material, mão de obra, terceirizados e outros vão para os serviços de execução; equipamento/andaime, administrativo e
+impostos vão para a administração local. Mês sem produção: base = medido acumulado até o mês; nada medido: cronograma.
+Despesa com etapa escolhida não é rateada. O modo pode ser trocado para manual em Financeiro → Custo por etapa.
+Código: `src/lib/apropriacao.ts`; tela: `src/components/Apropriacao.tsx`.

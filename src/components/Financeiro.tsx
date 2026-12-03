@@ -7,6 +7,7 @@ import { CATEGORIAS_DESPESA, CATEGORIAS_RECEITA, ROTULO_CATEGORIA } from '../lib
 import Importador from './Importador';
 import { Kpi } from './ui';
 import ReceitasDespesas from './ReceitasDespesas';
+import ApropriacaoCard from './Apropriacao';
 
 type Props = { obra: Obra; analise: AnaliseObra; atualizar: (fn: (o: Obra) => Obra) => void };
 
@@ -76,7 +77,10 @@ export default function Financeiro({ obra, analise: a, atualizar }: Props) {
                 + Despesa (custo)
               </button>
             </div>
-            <div className="muted peq">Apropriar cada despesa a uma etapa da planilha permite comparar gasto x orçado por etapa.</div>
+            <div className="muted peq">
+              Pode deixar a despesa sem etapa: ela é rateada automaticamente entre as etapas pela produção medida no mês. Escolha a etapa só quando o
+              gasto for claramente de um serviço.
+            </div>
           </div>
           <Importador
             tipo="financeiro"
@@ -147,51 +151,7 @@ export default function Financeiro({ obra, analise: a, atualizar }: Props) {
         </div>
       </div>
 
-      <div className="card">
-          <h2>Gasto x orçado por etapa</h2>
-          <div className="tabela-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Etapa</th>
-                  <th className="num">Orçado</th>
-                  <th className="num">Gasto</th>
-                  <th className="num">% gasto</th>
-                  <th className="num">% físico</th>
-                  <th className="num">Saldo</th>
-                </tr>
-              </thead>
-              <tbody>
-                {a.itens.map((x) => {
-                  const pg = x.custoPrevisto ? (x.gasto / x.custoPrevisto) * 100 : 0;
-                  return (
-                    <tr key={x.item.id}>
-                      <td>
-                        <b>{x.item.codigo}</b> {x.item.descricao}
-                      </td>
-                      <td className="num">{fmtMoeda(x.custoPrevisto)}</td>
-                      <td className="num">{fmtMoeda(x.gasto)}</td>
-                      <td className={`num ${pg > x.executado + 10 ? 'neg' : ''}`}>{fmtPct(pg, 0)}</td>
-                      <td className="num">{fmtPct(x.executado, 0)}</td>
-                      <td className={`num ${x.custoPrevisto - x.gasto < 0 ? 'neg' : ''}`}>{fmtMoeda(x.custoPrevisto - x.gasto)}</td>
-                    </tr>
-                  );
-                })}
-                {a.despesasSemEtapa > 0 && (
-                  <tr>
-                    <td className="muted">Despesas sem etapa (indiretas)</td>
-                    <td className="num">—</td>
-                    <td className="num">{fmtMoeda(a.despesasSemEtapa)}</td>
-                    <td colSpan={3}></td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <div className="muted peq" style={{ marginTop: '.4rem' }}>
-            Em vermelho: etapas em que o % do orçamento já gasto supera o % executado em mais de 10 pontos.
-          </div>
-        </div>
+      <ApropriacaoCard obra={obra} analise={a} atualizar={atualizar} />
 
       <div className="card">
         <div className="linha entre">
@@ -244,7 +204,7 @@ export default function Financeiro({ obra, analise: a, atualizar }: Props) {
                       style={{ maxWidth: 220 }}
                       title="Apropriar a uma etapa"
                     >
-                      <option value="">— sem etapa —</option>
+                      <option value="">{l.tipo === 'despesa' && obra.apropriacao !== 'manual' ? '— rateio automático —' : '— sem etapa —'}</option>
                       {obra.itens.map((i) => (
                         <option key={i.id} value={i.id}>
                           {i.codigo} {i.descricao}

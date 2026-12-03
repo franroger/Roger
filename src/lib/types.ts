@@ -91,6 +91,8 @@ export interface Obra {
   apontamentos?: Apontamento[];
   /** Condições de cada dia (clima, efetivo, paralisações) vindas do RDO. */
   diasRdo?: RegistroDia[];
+  /** Despesas sem etapa: rateio automático pela produção medida (padrão) ou só apropriação manual. */
+  apropriacao?: 'automatica' | 'manual';
 }
 
 export type CondicaoDia = 'praticavel' | 'parcial' | 'impraticavel';

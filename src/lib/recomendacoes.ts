@@ -286,7 +286,10 @@ export function gerarRecomendacoes(obra: Obra, a: AnaliseObra): Recomendacao[] {
       area: 'controle',
       titulo: `${fmtPct((a.despesasSemEtapa / a.despesas) * 100, 0)} das despesas sem etapa vinculada`,
       detalhe: `${fmtMoeda(a.despesasSemEtapa)} não estão apropriados a nenhuma etapa da planilha.`,
-      acao: 'Apropriar as despesas às etapas (coluna "Etapa" na planilha de custos) para que a análise por etapa fique correta.',
+      acao:
+        a.despesasRateadas > 0 || obra.apropriacao === 'manual'
+          ? 'Ligar o rateio automático (Financeiro → Custo por etapa) ou apropriar as despesas às etapas (coluna "Etapa" na planilha de custos).'
+          : 'Lançar a produção no diário de obra ou as medições: sem avanço medido nem cronograma, o rateio automático não tem base.',
     });
   }
 

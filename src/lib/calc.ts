@@ -1,6 +1,7 @@
 import { addDias, diffDias, hojeISO, parseISO, toISO } from './format';
 import type { ItemOrcamento, Obra, TipoExecucao } from './types';
 import { percentualPorDiario } from './producao';
+import { custoPorEtapa } from './apropriacao';
 
 export const valorVenda = (i: ItemOrcamento) => i.quantidade * i.precoUnitario;
 export const custoPrevisto = (i: ItemOrcamento) => i.quantidade * i.custoUnitario;
@@ -63,7 +64,9 @@ export interface AnaliseItem {
   planejado: number; // %
   executado: number; // %
   desvioFisico: number; // executado - planejado (pp)
-  gasto: number; // custo real apropriado
+  gasto: number; // custo real apropriado (direto + rateado)
+  gastoDireto: number; // despesas lançadas na etapa
+  gastoRateado: number; // parte das despesas sem etapa, rateada pela produção
   valorAgregado: number; // executado% * custo previsto (EV)
   custoPlanejadoAteHoje: number; // planejado% * custo previsto (PV)
   cpi: number | null; // EV / gasto
@@ -74,14 +77,22 @@ export interface AnaliseItem {
   situacaoPrazo: 'adiantado' | 'em_dia' | 'atrasado' | 'nao_iniciado' | 'concluido' | 'futuro';
 }
 
-export function analisarItem(obra: Obra, i: ItemOrcamento, data: string, peso: number): AnaliseItem {
+export function analisarItem(
+  obra: Obra,
+  i: ItemOrcamento,
+  data: string,
+  peso: number,
+  apropriado?: { direto: number; rateado: number },
+): AnaliseItem {
   const vv = valorVenda(i);
   const cp = custoPrevisto(i);
   const planejado = planejadoItem(i, data);
   const executado = executadoItem(obra, i.id, data);
-  const gasto = obra.lancamentos
-    .filter((l) => l.tipo === 'despesa' && l.itemId === i.id && l.data <= data)
-    .reduce((s, l) => s + l.valor, 0);
+  const gastoDireto =
+    apropriado?.direto ??
+    obra.lancamentos.filter((l) => l.tipo === 'despesa' && l.itemId === i.id && l.data <= data).reduce((s, l) => s + l.valor, 0);
+  const gastoRateado = apropriado?.rateado ?? 0;
+  const gasto = gastoDireto + gastoRateado;
   const ev = (executado / 100) * cp;
   const pv = (planejado / 100) * cp;
   const cpi = gasto > 0 ? ev / gasto : null;
@@ -111,6 +122,8 @@ export function analisarItem(obra: Obra, i: ItemOrcamento, data: string, peso: n
     executado,
     desvioFisico: desvio,
     gasto,
+    gastoDireto,
+    gastoRateado,
     valorAgregado: ev,
     custoPlanejadoAteHoje: pv,
     cpi,
@@ -135,7 +148,8 @@ export interface AnaliseObra {
   spi: number | null;
   cpi: number | null;
   despesas: number;
-  despesasSemEtapa: number;
+  despesasSemEtapa: number; // sem etapa e sem base de rateio
+  despesasRateadas: number; // sem etapa, rateadas automaticamente pela produção
   receitas: number;
   saldoCaixa: number; // receitas - despesas
   medidoVenda: number; // quanto já poderia ter sido faturado
@@ -151,7 +165,10 @@ export interface AnaliseObra {
 
 export function analisarObra(obra: Obra, data: string = hojeISO()): AnaliseObra {
   const p = pesos(obra);
-  const itens = obra.itens.map((i) => analisarItem(obra, i, data, p.get(i.id) ?? 0));
+  const ap = custoPorEtapa(obra, data);
+  const itens = obra.itens.map((i) =>
+    analisarItem(obra, i, data, p.get(i.id) ?? 0, { direto: ap.direto.get(i.id) ?? 0, rateado: ap.rateado.get(i.id) ?? 0 }),
+  );
   const valorPlanilha = itens.reduce((s, a) => s + a.valorVenda, 0);
   const custoPrevistoTotal = itens.reduce((s, a) => s + a.custoPrevisto, 0);
   const valorContrato = obra.valorContrato > 0 ? obra.valorContrato : valorPlanilha;
@@ -160,10 +177,9 @@ export function analisarObra(obra: Obra, data: string = hojeISO()): AnaliseObra 
 
   const lanc = obra.lancamentos.filter((l) => l.data <= data);
   const despesas = lanc.filter((l) => l.tipo === 'despesa').reduce((s, l) => s + l.valor, 0);
-  const idsItens = new Set(obra.itens.map((i) => i.id));
-  const despesasSemEtapa = lanc
-    .filter((l) => l.tipo === 'despesa' && (!l.itemId || !idsItens.has(l.itemId)))
-    .reduce((s, l) => s + l.valor, 0);
+  // sem etapa = o que não foi lançado na etapa nem pôde ser rateado
+  const despesasSemEtapa = ap.pendente;
+  const despesasRateadas = itens.reduce((s, a) => s + a.gastoRateado, 0);
   const receitas = lanc.filter((l) => l.tipo === 'receita').reduce((s, l) => s + l.valor, 0);
 
   const ev = itens.reduce((s, a) => s + a.valorAgregado, 0);
@@ -226,6 +242,7 @@ export function analisarObra(obra: Obra, data: string = hojeISO()): AnaliseObra 
     cpi,
     despesas,
     despesasSemEtapa,
+    despesasRateadas,
     receitas,
     saldoCaixa: receitas - despesas,
     medidoVenda,
